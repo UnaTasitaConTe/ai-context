@@ -1,0 +1,29 @@
+# Servicio MCP permanente de repo-context (streamable-http).
+# Solo contiene las dependencias de este stack: no incluye psycopg ni fastembed.
+FROM python:3.12-slim
+
+# uv fijado para que el build sea reproducible.
+COPY --from=ghcr.io/astral-sh/uv:0.11.0 /uv /uvx /bin/
+
+WORKDIR /app
+
+# Dependencias primero (capa cacheable).
+COPY pyproject.toml uv.lock ./
+COPY repo_context ./repo_context
+RUN uv sync --frozen --no-dev
+
+# Usuario sin privilegios; /app solo se lee (rootfs read_only), no hace falta chown.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    REPO_CONTEXT_TRANSPORT=streamable-http \
+    REPO_CONTEXT_HTTP_HOST=0.0.0.0 \
+    REPO_CONTEXT_HTTP_PORT=8848
+
+USER app
+EXPOSE 8848
+
+# Se usa el interprete del venv directamente (sin `uv run`), de modo que el
+# contenedor puede ejecutarse con sistema de archivos de solo lectura.
+CMD ["/app/.venv/bin/python", "-m", "repo_context.mcp_server"]

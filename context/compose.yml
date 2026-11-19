@@ -1,0 +1,95 @@
+# Stack `context`: Valkey + servicio MCP repo-context.
+# Se opera con ..\ai-context.ps1 (start|stop|status|logs|doctor|backup|restore).
+name: context
+
+services:
+  valkey:
+    # Version fijada (Valkey 9.1.3). Para actualizar, cambiar el digest y probar.
+    image: valkey/valkey-bundle@sha256:c64007296a2a38398d4be63847e1c9890954e45574c16cbe607883ba71c6b985
+    container_name: context-valkey
+    restart: unless-stopped
+    # ACL de minimo privilegio (valkey/users.acl, generado por scripts/valkey-acl.ps1;
+    # solo hashes). `default` conserva VALKEY_PASSWORD (healthcheck/administracion);
+    # el MCP y el CLI del host usan el usuario `repoctx`.
+    command:
+      [
+        "valkey-server",
+        "--appendonly",
+        "yes",
+        "--aclfile",
+        "/etc/valkey/users.acl",
+      ]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - valkey_data:/data
+      - ./valkey/users.acl:/etc/valkey/users.acl:ro
+    healthcheck:
+      test:
+        ["CMD-SHELL", 'valkey-cli -a "$${VALKEY_PASSWORD}" ping | grep -q PONG']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?Defina VALKEY_PASSWORD en .env}
+
+  # Servicio MCP permanente (streamable-http). Sirve BUSQUEDAS, que leen solo de
+  # Valkey; no necesita el filesystem de los repos. La INDEXACION la hace el host
+  # (CLI/shim), que lee el codigo con rutas reales de Windows.
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: context-mcp:local
+    container_name: context-mcp
+    restart: unless-stopped
+    depends_on:
+      valkey:
+        condition: service_healthy
+    ports:
+      # Solo loopback del host; el shim stdio se conecta aqui.
+      - "127.0.0.1:8848:8848"
+    environment:
+      REPO_CONTEXT_TRANSPORT: streamable-http
+      REPO_CONTEXT_HTTP_HOST: 0.0.0.0
+      REPO_CONTEXT_HTTP_PORT: "8848"
+      VALKEY_URL: "redis://repoctx:${VALKEY_MCP_PASSWORD:?Ejecute scripts/valkey-acl.ps1}@valkey:6379/0"
+      # Raiz logica de repos (no necesita existir en el contenedor): debe
+      # COINCIDIR con la del host para que repo_id y la resolucion casen.
+      REPO_CONTEXT_REPOSITORY_ROOT: "C:\\REPOSITORIOS"
+      REPO_CONTEXT_AUTH_TOKEN: ${REPO_CONTEXT_AUTH_TOKEN:?Defina REPO_CONTEXT_AUTH_TOKEN en .env}
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      # Registro de proyectos del host, solo lectura.
+      - ./projects.json:/app/projects.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/app/.venv/bin/python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8848/healthz', timeout=3).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  valkey_data:
+    # Volumen existente con los indices: se conserva su nombre historico y Compose
+    # nunca lo crea ni lo elimina (ni siquiera con `down -v`).
+    external: true
+    name: fvp-context_fvp_valkey_data
+
+networks:
+  default:
+    name: context_default
