@@ -102,7 +102,12 @@ function Write-Result {
 
 function Invoke-Docker {
     param([string[]]$DockerArgs)
-    & docker @DockerArgs
+    # docker/compose escriben progreso por stderr: con "Stop" y una redireccion 2>&1
+    # del llamador, PowerShell 5.1 lo convertiria en error terminante. Solo cuenta el codigo de salida.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & docker @DockerArgs }
+    finally { $ErrorActionPreference = $prev }
     if ($LASTEXITCODE -ne 0) { throw "docker $($DockerArgs -join ' ') fallo con codigo $LASTEXITCODE." }
 }
 
@@ -267,15 +272,14 @@ function Backup-Stack {
     }
     $ts = Get-Date -Format "yyyyMMdd-HHmmss"
     $dest = Join-Path (Join-Path $Root "backups") "$($Stack.Name)-$ts"
-    New-Item -ItemType Directory -Force $dest | Out-Null
 
-    $before = [int64](Invoke-ValkeyCli $Stack "LASTSAVE")[0]
+    $before = [int64](@(Invoke-ValkeyCli $Stack "LASTSAVE")[0])
     $null = Invoke-ValkeyCli $Stack "BGSAVE"
     $deadline = (Get-Date).AddSeconds(300)
     $done = $false
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 1
-        $now = [int64](Invoke-ValkeyCli $Stack "LASTSAVE")[0]
+        $now = [int64](@(Invoke-ValkeyCli $Stack "LASTSAVE")[0])
         $p = Invoke-ValkeyCli $Stack "INFO persistence"
         if ($now -ne $before -and ($p -match '^rdb_bgsave_in_progress:0')) {
             if (-not ($p -match '^rdb_last_bgsave_status:ok')) { throw "BGSAVE termino con error en $($Stack.Valkey)." }
@@ -285,6 +289,7 @@ function Backup-Stack {
     }
     if (-not $done) { throw "BGSAVE no termino en 300 s en $($Stack.Valkey)." }
 
+    New-Item -ItemType Directory -Force $dest | Out-Null
     Invoke-Docker @("cp", "$($Stack.Valkey):/data/dump.rdb", (Join-Path $dest "dump.rdb"))
     $hash = (Get-FileHash (Join-Path $dest "dump.rdb") -Algorithm SHA256).Hash.ToLower()
     [IO.File]::WriteAllText((Join-Path $dest "dump.rdb.sha256"), "$hash  dump.rdb`n", (New-Object Text.UTF8Encoding $false))
@@ -439,8 +444,9 @@ function Invoke-Doctor {
 
         $h = (Get-DockerOutput @("inspect", $s.App, "--format", '{{.HostConfig.ReadonlyRootfs}}|{{.HostConfig.CapDrop}}|{{.HostConfig.SecurityOpt}}|{{.Config.User}}')).Lines[0]
         $hp = ([string]$h) -split '\|'
-        if ($hp[0] -eq "true" -and $hp[1] -match "ALL" -and $hp[2] -match "no-new-privileges" -and $hp[3] -match "10001") { Write-Result "OK" "$($s.App): read_only, cap_drop ALL, no-new-privileges, usuario no root" }
-        else { Write-Result "FAIL" "$($s.App): hardening incompleto ($h)" }
+        $uid = ((Get-DockerOutput @("exec", $s.App, "id", "-u")).Lines -join "").Trim()
+        if ($hp[0] -eq "true" -and $hp[1] -match "ALL" -and $hp[2] -match "no-new-privileges" -and $uid -eq "10001") { Write-Result "OK" "$($s.App): read_only, cap_drop ALL, no-new-privileges, UID 10001" }
+        else { Write-Result "FAIL" "$($s.App): hardening incompleto ($h, uid=$uid)" }
 
         try {
             $code = (Invoke-WebRequest "http://127.0.0.1:$($s.Port)/healthz" -UseBasicParsing -TimeoutSec 3).StatusCode
