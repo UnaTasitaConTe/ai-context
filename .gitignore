@@ -1,0 +1,30 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# Registro central generado por descubrimiento (rutas locales de la máquina)
+projects.json
+valkey/users.acl
+backups/
+
+.cache/
+logs/
+pg-mcp.env
+
+# Datos locales, bases de datos y volcados (Fase 0)
+.env.*
+!.env.example
+valkey/*.acl*
+*.rdb
+*.aof
+appendonlydir/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+data/
+.pytest_cache/
+*.log
+*.pid
+.coverage

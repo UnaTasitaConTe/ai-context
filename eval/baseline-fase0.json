@@ -1,0 +1,320 @@
+{
+  "meta": {
+    "fecha_utc": "2026-11-19T18:35:35.531683+00:00",
+    "proyecto": "makers-module-mffvp-backend",
+    "index_schema": "5",
+    "index_version": "40",
+    "archivos_indexados": 5382,
+    "nota": "Linea base Fase 0 de recall@k y MRR; solo lectura salvo cache de modelo."
+  },
+  "principal": {
+    "cases": 25,
+    "recall@1": 0.56,
+    "recall@5": 0.72,
+    "recall@10": 0.8,
+    "mrr": 0.628,
+    "by_category": {
+      "entidad": {
+        "n": 5,
+        "recall@5": 0.4,
+        "recall@10": 0.4,
+        "mrr": 0.4
+      },
+      "handler": {
+        "n": 5,
+        "recall@5": 0.8,
+        "recall@10": 1.0,
+        "mrr": 0.573
+      },
+      "repositorio": {
+        "n": 4,
+        "recall@5": 0.5,
+        "recall@10": 0.5,
+        "mrr": 0.5
+      },
+      "graphql": {
+        "n": 4,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 1.0
+      },
+      "dependencias": {
+        "n": 3,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 0.833
+      },
+      "negocio_docs": {
+        "n": 4,
+        "recall@5": 0.75,
+        "recall@10": 1.0,
+        "mrr": 0.581
+      }
+    },
+    "detail": [
+      {
+        "id": "E01",
+        "category": "entidad",
+        "query": "entidad Administrator propiedades y métodos de dominio",
+        "rank": null
+      },
+      {
+        "id": "E02",
+        "category": "entidad",
+        "query": "entidad Portfolio de Configuracion datos del portafolio",
+        "rank": null
+      },
+      {
+        "id": "E03",
+        "category": "entidad",
+        "query": "PortfolioDraft borrador de portafolio cambios",
+        "rank": 1
+      },
+      {
+        "id": "E04",
+        "category": "entidad",
+        "query": "entidad Alternative alternativa de inversión",
+        "rank": null
+      },
+      {
+        "id": "E05",
+        "category": "entidad",
+        "query": "PensionFund entidad fondo de pensiones del dominio Products",
+        "rank": 1
+      },
+      {
+        "id": "H01",
+        "category": "handler",
+        "query": "¿cómo se actualiza un administrador?",
+        "rank": 5
+      },
+      {
+        "id": "H02",
+        "category": "handler",
+        "query": "validación de actualización de administrador NIT y código de entidad",
+        "rank": 6
+      },
+      {
+        "id": "H03",
+        "category": "handler",
+        "query": "ConfirmClosingCommandHandler confirmar cierre de portafolio",
+        "rank": 1
+      },
+      {
+        "id": "H04",
+        "category": "handler",
+        "query": "cancelar un cierre en ejecución CancelClosingCommandHandler",
+        "rank": 1
+      },
+      {
+        "id": "H05",
+        "category": "handler",
+        "query": "crear un portafolio nuevo en Configuracion comando y handler",
+        "rank": 2
+      },
+      {
+        "id": "R01",
+        "category": "repositorio",
+        "query": "repositorio de administradores consultas y persistencia",
+        "rank": null
+      },
+      {
+        "id": "R02",
+        "category": "repositorio",
+        "query": "configuración EF Core de la tabla Administrator mapeo de columnas",
+        "rank": null
+      },
+      {
+        "id": "R03",
+        "category": "repositorio",
+        "query": "ProductsDbContext DbSet y esquema de base de datos del módulo Products",
+        "rank": 1
+      },
+      {
+        "id": "R04",
+        "category": "repositorio",
+        "query": "migración que agrega RowVersion como token de concurrencia a administrador",
+        "rank": 1
+      },
+      {
+        "id": "G01",
+        "category": "graphql",
+        "query": "mutación GraphQL para actualizar administrador en Configuracion",
+        "rank": 1
+      },
+      {
+        "id": "G02",
+        "category": "graphql",
+        "query": "AdministradorDto contrato que expone GraphQL",
+        "rank": 1
+      },
+      {
+        "id": "G03",
+        "category": "graphql",
+        "query": "cómo se arma el esquema GraphQL unificado del gateway BFF schema stitching",
+        "rank": 1
+      },
+      {
+        "id": "G04",
+        "category": "graphql",
+        "query": "queries GraphQL del módulo Products ProductsExperienceQueries",
+        "rank": 1
+      },
+      {
+        "id": "D01",
+        "category": "dependencias",
+        "query": "cómo obtiene Accounting los datos de un administrador de otro módulo",
+        "rank": 2
+      },
+      {
+        "id": "D02",
+        "category": "dependencias",
+        "query": "consumer RPC GetAdministratorById que atiende Products para otros módulos",
+        "rank": 1
+      },
+      {
+        "id": "D03",
+        "category": "dependencias",
+        "query": "cómo obtiene Closing los datos del portafolio desde Products IGetPortfolioDataRemote",
+        "rank": 1
+      },
+      {
+        "id": "B01",
+        "category": "negocio_docs",
+        "query": "reglas de negocio de portafolios tipo Cerrado fecha de vencimiento y monto por afiliado",
+        "rank": 1
+      },
+      {
+        "id": "B02",
+        "category": "negocio_docs",
+        "query": "limitaciones de administradores concurrencia optimista RowVersion códigos inmutables",
+        "rank": 1
+      },
+      {
+        "id": "B03",
+        "category": "negocio_docs",
+        "query": "flujo del proceso de cierre de portafolio sagas y locks de Redis",
+        "rank": 5
+      },
+      {
+        "id": "B04",
+        "category": "negocio_docs",
+        "query": "convenciones de desarrollo MediatR CQRS repositorios y validaciones",
+        "rank": 8
+      }
+    ]
+  },
+  "holdout": {
+    "cases": 12,
+    "recall@1": 0.167,
+    "recall@5": 0.417,
+    "recall@10": 0.5,
+    "mrr": 0.283,
+    "by_category": {
+      "handler": {
+        "n": 6,
+        "recall@5": 0.333,
+        "recall@10": 0.5,
+        "mrr": 0.274
+      },
+      "repositorio": {
+        "n": 3,
+        "recall@5": 1.0,
+        "recall@10": 1.0,
+        "mrr": 0.583
+      },
+      "entidad": {
+        "n": 1,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0
+      },
+      "dependencias": {
+        "n": 1,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0
+      },
+      "negocio_docs": {
+        "n": 1,
+        "recall@5": 0.0,
+        "recall@10": 0.0,
+        "mrr": 0.0
+      }
+    },
+    "detail": [
+      {
+        "id": "X01",
+        "category": "handler",
+        "query": "¿cómo se obtiene un portafolio por su id en Products?",
+        "rank": null
+      },
+      {
+        "id": "X02",
+        "category": "handler",
+        "query": "listar los portafolios de Configuracion",
+        "rank": null
+      },
+      {
+        "id": "X03",
+        "category": "handler",
+        "query": "eliminar un borrador de portafolio",
+        "rank": 2
+      },
+      {
+        "id": "X04",
+        "category": "handler",
+        "query": "actualizar un portafolio existente",
+        "rank": null
+      },
+      {
+        "id": "X05",
+        "category": "handler",
+        "query": "consultar las comisiones de un portafolio",
+        "rank": 1
+      },
+      {
+        "id": "X06",
+        "category": "repositorio",
+        "query": "repositorio de comisiones",
+        "rank": 4
+      },
+      {
+        "id": "X07",
+        "category": "repositorio",
+        "query": "repositorio de alternativas por portafolio",
+        "rank": 2
+      },
+      {
+        "id": "X08",
+        "category": "handler",
+        "query": "guardar la ficha técnica de un portafolio",
+        "rank": 7
+      },
+      {
+        "id": "X09",
+        "category": "entidad",
+        "query": "errores de dominio del portafolio",
+        "rank": null
+      },
+      {
+        "id": "X10",
+        "category": "repositorio",
+        "query": "DbContext del módulo de cierre",
+        "rank": 1
+      },
+      {
+        "id": "X11",
+        "category": "dependencias",
+        "query": "validar un portafolio antes del cierre",
+        "rank": null
+      },
+      {
+        "id": "X12",
+        "category": "negocio_docs",
+        "query": "cómo funciona la restauración de un cierre",
+        "rank": null
+      }
+    ]
+  }
+}
