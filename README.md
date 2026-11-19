@@ -20,14 +20,14 @@ Toda la identidad y los parámetros de la herramienta viven en
 datos o la raíz de repos, se edita **solo ese archivo** (o se sobrescribe por
 variable de entorno). El resto del paquete, los scripts y el MCP lo consumen.
 
-| Constante         | Env var                        | Default                   | Qué controla                                               |
-| ----------------- | ------------------------------ | ------------------------- | ---------------------------------------------------------- |
-| `TOOL_NAME`       | `REPO_CONTEXT_TOOL_NAME`       | `repo-context`            | Nombre del CLI                                             |
-| `MCP_SERVER_NAME` | `REPO_CONTEXT_SERVER_NAME`     | `repo-repository-context` | Nombre que publica el MCP                                  |
-| `KEY_PREFIX`      | `REPO_CONTEXT_PREFIX`          | `repoctx:v1`              | Prefijo de claves en Valkey (cambiarlo invalida el índice) |
-| `REPOSITORY_ROOT` | `REPO_CONTEXT_REPOSITORY_ROOT` | `C:\REPOSITORIOS`         | Raíz de descubrimiento                                     |
-| `PROJECTS_FILE`   | `REPO_CONTEXT_PROJECTS_FILE`   | `<tool>/projects.json`    | Registro de proyectos                                      |
-| workspace activo  | `REPO_CONTEXT_ROOT`            | `.`                       | Repo que resuelve el MCP                                   |
+| Constante | Env var | Default | Qué controla |
+|---|---|---|---|
+| `TOOL_NAME` | `REPO_CONTEXT_TOOL_NAME` | `repo-context` | Nombre del CLI |
+| `MCP_SERVER_NAME` | `REPO_CONTEXT_SERVER_NAME` | `repo-repository-context` | Nombre que publica el MCP |
+| `KEY_PREFIX` | `REPO_CONTEXT_PREFIX` | `repoctx:v1` | Prefijo de claves en Valkey (cambiarlo invalida el índice) |
+| `REPOSITORY_ROOT` | `REPO_CONTEXT_REPOSITORY_ROOT` | `C:\REPOSITORIOS` | Raíz de descubrimiento |
+| `PROJECTS_FILE` | `REPO_CONTEXT_PROJECTS_FILE` | `<tool>/projects.json` | Registro de proyectos |
+| workspace activo | `REPO_CONTEXT_ROOT` | `.` | Repo que resuelve el MCP |
 
 Las env vars históricas `FVP_REPO_ROOT`, `AI_CONTEXT_REPOSITORY_ROOT` y
 `AI_CONTEXT_PROJECTS_FILE` se siguen admitiendo como alias de compatibilidad.
@@ -116,7 +116,6 @@ uv run python -m repo_context.cli outline --path-glob "src/Modules/Reports/**"
 ```
 
 Las mismas capacidades se exponen como herramientas MCP:
-
 - `search_context_tool(query, max_results, max_chars, exclude_tests, kind, path_glob)`
 - `get_outline_tool(path_glob, max_symbols=150, include_docs, offset, signatures, layout)`
 - `get_file_context_tool(path, max_chars)` — chunks ordenados con metadatos.
@@ -157,14 +156,7 @@ cargar el modelo BM25) ocurre en ese proceso. Registra en
   "mcpServers": {
     "repo-context": {
       "command": "uv",
-      "args": [
-        "run",
-        "--project",
-        "C:\\REPOSITORIOS\\.ai-context",
-        "python",
-        "-m",
-        "repo_context.mcp_server"
-      ],
+      "args": ["run", "--project", "C:\\REPOSITORIOS\\.ai-context", "python", "-m", "repo_context.mcp_server"],
       "env": { "REPO_CONTEXT_ROOT": ".", "PYTHONUNBUFFERED": "1" },
       "disabled": false
     }
@@ -201,7 +193,7 @@ instantáneo porque el trabajo pesado ya está caliente en el contenedor.
 - El **servicio HTTP** sirve búsquedas (`search`, `outline`, `file_context`,
   `stats`), que leen **solo de Valkey**: no necesita el filesystem de los repos.
 - La **indexación** (`index`) la hacen los hooks del host (`uv run ... cli
-index`), que leen el código con rutas reales de Windows y escriben en Valkey.
+  index`), que leen el código con rutas reales de Windows y escriben en Valkey.
   Por eso el contenedor no monta `C:\REPOSITORIOS`.
 - El `repo_id` (namespace por repo en Valkey) es determinista e independiente
   del SO: host Windows y contenedor Linux calculan el mismo hash para la misma
@@ -230,14 +222,7 @@ docker compose -p fvp-context logs -f mcp
   "mcpServers": {
     "repo-context": {
       "command": "uv",
-      "args": [
-        "run",
-        "--project",
-        "C:\\REPOSITORIOS\\.ai-context",
-        "python",
-        "-m",
-        "repo_context.shim"
-      ],
+      "args": ["run", "--project", "C:\\REPOSITORIOS\\.ai-context", "python", "-m", "repo_context.shim"],
       "env": { "REPO_CONTEXT_ROOT": ".", "PYTHONUNBUFFERED": "1" },
       "disabled": false
     }
@@ -247,13 +232,13 @@ docker compose -p fvp-context logs -f mcp
 
 **Parámetros del servicio** (todos con default, sobrescribibles por entorno):
 
-| Env var                  | Default                     | Qué controla                               |
-| ------------------------ | --------------------------- | ------------------------------------------ |
-| `REPO_CONTEXT_TRANSPORT` | `stdio`                     | `streamable-http` activa el modo servicio  |
-| `REPO_CONTEXT_HTTP_HOST` | `127.0.0.1`                 | Host de escucha (en contenedor: `0.0.0.0`) |
-| `REPO_CONTEXT_HTTP_PORT` | `8848`                      | Puerto del servicio                        |
-| `REPO_CONTEXT_HTTP_PATH` | `/mcp`                      | Ruta del endpoint streamable-http          |
-| `REPO_CONTEXT_HTTP_URL`  | `http://127.0.0.1:8848/mcp` | URL que usa el shim                        |
+| Env var | Default | Qué controla |
+|---|---|---|
+| `REPO_CONTEXT_TRANSPORT` | `stdio` | `streamable-http` activa el modo servicio |
+| `REPO_CONTEXT_HTTP_HOST` | `127.0.0.1` | Host de escucha (en contenedor: `0.0.0.0`) |
+| `REPO_CONTEXT_HTTP_PORT` | `8848` | Puerto del servicio |
+| `REPO_CONTEXT_HTTP_PATH` | `/mcp` | Ruta del endpoint streamable-http |
+| `REPO_CONTEXT_HTTP_URL` | `http://127.0.0.1:8848/mcp` | URL que usa el shim |
 
 Los contenedores usan `restart: unless-stopped`, por lo que el servicio
 permanece disponible tras reinicios de Docker o de la máquina.
