@@ -2,7 +2,7 @@
 
 > **Estado (Fase 1):** la operación pasó a dos stacks independientes, `context/` y
 > `pg-cache/`, con un único punto de entrada: `.\ai-context.ps1` (start, stop, status,
-> logs, doctor, backup, restore). Ver `docs/operacion.md`. Las instrucciones de este
+> logs, doctor, backup, restore). Ver `docs/operacion.md` y `docs/hoja-de-ruta.md`. Las instrucciones de este
 > README que usan `docker-compose.yml` o los scripts de la raíz describen el stack
 > anterior, que se conserva solo para reversión.
 

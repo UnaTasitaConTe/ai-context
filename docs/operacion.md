@@ -98,8 +98,17 @@ Los nombres de servidor (`repo-context`, `postgres-cache`) no cambian.
 
 ## Pendientes conocidos
 
-- Retirar los archivos y las imágenes del stack anterior (autorización aparte).
+- Terminar el retiro del runtime de la raíz (`pyproject.toml`, `repo_context/`, `.venv`, `.env`, etc.): ver `docs/hoja-de-ruta.md`, sección 3.
 - Dos namespaces en el Valkey de `context` sin proyecto registrado (21 frente a 19 proyectos).
 - Claves `pgmcp:v1:*` antiguas siguen en el volumen de `context` (no se tocaron).
 - El hook de reindexado automático documentado en el README no está instalado.
 - `registry.normalize` no resuelve `..` en rutas de Windows (no explotable hoy).
+
+## Claude Code
+
+Los dos MCP están registrados en alcance `user` (`claude mcp get repo-context`). El workspace sale del
+directorio desde el que se lanza Claude Code. Detalle y comandos en `docs/hoja-de-ruta.md`, sección 4.
+
+## Próximos pasos
+
+Estado, pendientes y fases 2 a 8 en `docs/hoja-de-ruta.md`.
