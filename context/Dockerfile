@@ -10,10 +10,16 @@ WORKDIR /app
 # Dependencias primero (capa cacheable).
 COPY pyproject.toml uv.lock ./
 COPY repo_context ./repo_context
+COPY shared ./shared
+COPY migrations ./migrations
 RUN uv sync --frozen --no-dev
 
 # Usuario sin privilegios; /app solo se lee (rootfs read_only), no hace falta chown.
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+
+# Punto de montaje del volumen SQLite (Fase 2). Un volumen nombrado vacio hereda
+# este propietario y modo al montarse por primera vez.
+RUN mkdir -p /var/lib/ai-context && chown app:app /var/lib/ai-context && chmod 0750 /var/lib/ai-context
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

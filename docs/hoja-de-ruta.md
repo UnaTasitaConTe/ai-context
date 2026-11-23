@@ -28,7 +28,8 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | 1. Separación en stacks `context` y `pg-cache` y script de operación | Hecha (1.1 a 1.8)                     |
 | 1.9 Retiro del stack anterior                                        | Hecho (1.9 y 1.9b, 2026-11-23)        |
 | 1.10 Registro de los MCP en Claude Code                              | Hecho (alcance `user`), ver sección 4 |
-| 2 a 8                                                                | Sin iniciar                           |
+| 2. Persistencia SQLite                                               | Hecha (2026-11-23), ver `fase2-plan.md` |
+| 3 a 8                                                                | Sin iniciar                           |
 
 Estado operativo verificado:
 
@@ -103,8 +104,8 @@ no toca producción sin avisar. Estimaciones de orden de magnitud (días de trab
 - Un archivo `context.db`, WAL, `synchronous=FULL`, `busy_timeout`, `foreign_keys=ON`, escrituras
   con `BEGIN IMMEDIATE`, tabla `schema_migrations`. Diseñar para varios escritores: no suponer uno solo.
 - Paquete `shared` mínimo (configuración, ids, redacción de secretos, validación de workspace, auth).
-- ACL: añadir solo 4 patrones de clave `~repoctx:{ledger,memory,graph,invalidation}:v1:*`. Cero
-  comandos nuevos. Aplicar con `ACL LOAD` o recreando `context-valkey`.
+- ACL: sin cambios en la Fase 2 (decisión D3 de `fase2-plan.md`); cada prefijo
+  `~repoctx:<módulo>:v1:*` se añade en la fase de su módulo, sin comandos nuevos.
 - `ai-context.ps1`: `backup` y `restore` incluyen SQLite (`Connection.backup()` dentro del contenedor y
   `docker cp`); `doctor` ejecuta `integrity_check`.
 - Experimentos pendientes: escritura de UID 10001 en volumen nuevo, creación de `-wal` y `-shm` con
@@ -222,7 +223,7 @@ git log --oneline -n 8                 # dónde terminó el trabajo
 .\ai-context.ps1 status
 ```
 
-Después: pedir autorización para la Fase 2 (3.1 y 3.2 ya están cerrados). Documentación relacionada:
+Después: pedir autorización para la Fase 3 (Fase 2 cerrada; detalle en `docs/fase2-plan.md`). Documentación relacionada:
 `docs/operacion.md` (comandos y reversión), `docs/fase0-baseline.md` (línea base) y `docs/rules.md`
 (PBI de arquitectura de referencia).
 

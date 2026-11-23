@@ -352,6 +352,18 @@ def main():
         sys.exit("REPO_CONTEXT_AUTH_TOKEN es obligatorio (mínimo 24 caracteres) "
                  "en modo streamable-http. Defínalo en .env.")
 
+    # Persistencia SQLite (Fase 2): solo si el despliegue define la ruta. Si la base
+    # o las migraciones fallan, el servicio no arranca.
+    from shared import config as shared_config
+    if shared_config.DB_PATH:
+        from shared import db
+        try:
+            state = db.init()
+        except Exception as exc:  # noqa: BLE001
+            sys.exit(f"SQLite no disponible en {shared_config.DB_PATH}: {exc}")
+        log.info("SQLite listo: %s, esquema %s, migraciones aplicadas %s",
+                 shared_config.DB_PATH, state["schema_version"], state["applied"])
+
     import uvicorn
     app = BearerAuthMiddleware(mcp.streamable_http_app(), config.AUTH_TOKEN)
     if config.WARM_ON_START:

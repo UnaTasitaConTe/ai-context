@@ -58,10 +58,13 @@ services:
       # COINCIDIR con la del host para que repo_id y la resolucion casen.
       REPO_CONTEXT_REPOSITORY_ROOT: "C:\\REPOSITORIOS"
       REPO_CONTEXT_AUTH_TOKEN: ${REPO_CONTEXT_AUTH_TOKEN:?Defina REPO_CONTEXT_AUTH_TOKEN en .env}
+      # Base SQLite persistente (Fase 2); el servicio la migra al arrancar.
+      REPO_CONTEXT_DB_PATH: /var/lib/ai-context/context.db
       PYTHONUNBUFFERED: "1"
     volumes:
       # Registro de proyectos del host, solo lectura.
       - ./projects.json:/app/projects.json:ro
+      - sqlite_data:/var/lib/ai-context
     read_only: true
     tmpfs:
       - /tmp
@@ -89,6 +92,11 @@ volumes:
     # nunca lo crea ni lo elimina (ni siquiera con `down -v`).
     external: true
     name: fvp-context_fvp_valkey_data
+  sqlite_data:
+    # Base SQLite (Ledger y Memory). Externo por la misma razon: `down -v` no la
+    # borra. Lo crea ..\ai-context.ps1 start si no existe.
+    external: true
+    name: context_sqlite_data
 
 networks:
   default:

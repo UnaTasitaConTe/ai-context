@@ -1,6 +1,6 @@
 # Operación de IA Context
 
-Estado tras el corte de la Fase 1 (2026-11-19). Para el diseño y las decisiones de
+Estado tras la Fase 2 (2026-11-23: persistencia SQLite en `context`). Para el diseño y las decisiones de
 arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase0-baseline.md`.
 
 ## Estructura
@@ -10,6 +10,8 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 ├── ai-context.ps1          Único punto de entrada operativo
 ├── context/                Stack context: repo-context (MCP) + su Valkey
 │   ├── repo_context/       Código (el nombre del paquete no cambia: lo usa Kiro)
+│   ├── shared/             Persistencia SQLite (conexión, migraciones, backup; Fase 2)
+│   ├── migrations/         Migraciones SQLite NNNN_<nombre>.sql
 │   ├── Dockerfile  compose.yml  pyproject.toml  uv.lock
 │   ├── scripts/            index-*, register-project, discover-projects, valkey-acl
 │   ├── tests/  eval/
@@ -34,6 +36,7 @@ versionados (`.env`, `pg-mcp.env`, `projects.json`) en `~\ai-context-backups\fas
 | MCP              | `context-mcp` (127.0.0.1:8848)                            | `pg-cache-mcp` (127.0.0.1:8849)           |
 | Valkey           | `context-valkey` (127.0.0.1:6379)                         | `pg-cache-valkey` (sin puerto en el host) |
 | Volumen          | `fvp-context_fvp_valkey_data` (externo, nombre histórico) | `pg-cache_valkey_data`                    |
+| Volumen SQLite   | `context_sqlite_data` (externo) en `/var/lib/ai-context`  | -                                         |
 | Red              | `context_default`                                         | `pg-cache_default`                        |
 | Usuario Valkey   | `repoctx` sobre `repoctx:v1:*`                            | `pgmcp` sobre `pgmcp:v1:*` (+ `FT.*`)     |
 | Imagen           | `context-mcp:local`                                       | `pg-cache-mcp:local`                      |
@@ -54,14 +57,25 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 
 - `start` se niega si un contenedor con el mismo nombre pertenece a otro proyecto Compose.
 - `doctor` es de solo lectura y sale con código 1 si hay algún `FAIL`.
-- `backup` genera `backups\<stack>-<fecha>\` con `dump.rdb`, `dump.rdb.sha256` e `info.txt`.
+- `backup` genera `backups\<stack>-<fecha>\` con `dump.rdb`, `dump.rdb.sha256` e `info.txt`. En
+  `context` añade `context.db` y `context.db.sha256`: copia en caliente con la API de backup de
+  SQLite (`python -m shared backup` dentro de `context-mcp`, que debe estar en ejecución),
+  preparada en `/var/lib/ai-context/backup/` y sacada con `docker cp`.
+- `start` crea `context_sqlite_data` si no existe. Al arrancar, `context-mcp` comprueba la base
+  y aplica las migraciones pendientes; si fallan, no arranca y `doctor` da FAIL.
+- `doctor` comprueba en `context` el montaje del volumen, la escritura del UID 10001,
+  `integrity_check`, `journal_mode=wal` y que no haya migraciones pendientes, alteradas ni
+  desconocidas (`python -m shared check`).
 
 ### Restauración
 
-`restore` verifica el SHA-256 y `valkey-check-rdb`; con `-VerifyOnly` se detiene ahí. Sin
-`-Force` no ejecuta nada. Con `-Force` hace un backup de seguridad, detiene el stack, aparta
-`appendonlydir` y `dump.rdb` actuales como `*.pre-restore-<fecha>` (no los borra), carga el RDB,
-reconstruye el AOF y arranca.
+`restore` verifica el SHA-256 y `valkey-check-rdb`; en `context`, si el backup trae `context.db`,
+verifica además su SHA-256, `integrity_check` y que la imagen conozca todas sus migraciones. Con
+`-VerifyOnly` se detiene ahí. Sin `-Force` no ejecuta nada. Con `-Force` hace un backup de
+seguridad, detiene el stack, aparta `appendonlydir` y `dump.rdb` actuales como
+`*.pre-restore-<fecha>` (no los borra), carga el RDB, reconstruye el AOF, aparta `context.db*` de la
+misma forma, copia la base (UID 10001, modo 0640) y arranca. Para volver a los archivos
+apartados, renombrar juntos `context.db`, `-wal` y `-shm` con el mismo sufijo.
 
 Con `appendonly yes` y solo un `dump.rdb`, Valkey arranca vacío e ignora el RDB. Por eso
 el procedimiento carga el RDB con `appendonly no`, activa AOF y espera la reescritura antes de

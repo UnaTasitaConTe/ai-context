@@ -12,7 +12,7 @@
       status  estado, salud, puertos y datos de Valkey
       logs    registros (-Tail N, -Follow, -Service valkey|mcp|pg-mcp)
       doctor  diagnostico de configuracion, seguridad y persistencia (solo lectura)
-      backup  RDB de Valkey en backups\<stack>-<fecha>\ con SHA-256
+      backup  RDB de Valkey (y context.db de SQLite en context) en backups\<stack>-<fecha>\ con SHA-256
       restore restaura un backup (-From <carpeta>); -VerifyOnly solo verifica;
               la restauracion real exige -Force y hace antes un backup de seguridad
 
@@ -66,6 +66,10 @@ $Stacks = [ordered]@{
         OtherPrefix = "pgmcp:v1:"
         EnvKeys     = @("VALKEY_PASSWORD", "VALKEY_MCP_PASSWORD", "VALKEY_URL", "REPO_CONTEXT_AUTH_TOKEN")
         Files       = @("compose.yml", ".env", "valkey\users.acl", "projects.json")
+        # Base SQLite del servicio (Fase 2): volumen externo y ruta dentro del contenedor.
+        DataVolume  = "context_sqlite_data"
+        DataDir     = "/var/lib/ai-context"
+        AppImage    = "context-mcp:local"
     }
     pg      = @{
         Name        = "pg"
@@ -172,6 +176,22 @@ function Get-ValkeyImage {
     $m.Matches[0].Groups[1].Value
 }
 
+function Invoke-Shared {
+    # CLI interna de SQLite (python -m shared) dentro del contenedor de la app; salida JSON.
+    param($Stack, [string[]]$SharedArgs)
+    $r = Get-DockerOutput (@("exec", $Stack.App, "/app/.venv/bin/python", "-m", "shared") + $SharedArgs)
+    $json = $null
+    try { $json = ($r.Lines -join "`n") | ConvertFrom-Json } catch { }
+    [pscustomobject]@{ Code = $r.Code; Json = $json; Raw = ($r.Lines -join " ") }
+}
+
+function Invoke-AppImageRun {
+    # Contenedor temporal de la imagen de la app, con el mismo hardening y sin red.
+    param($Stack, [string[]]$RunArgs)
+    $base = @("run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--network", "none")
+    Get-DockerOutput ($base + $RunArgs)
+}
+
 function Assert-StackFiles {
     param($Stack)
     $missing = $Stack.Files | Where-Object { -not (Test-Path (Join-Path $Stack.Dir $_)) }
@@ -193,6 +213,10 @@ function Start-Stack {
         }
     }
     Write-Host "== start $($Stack.Name)"
+    if ($Stack.DataVolume -and (Get-DockerOutput @("volume", "inspect", $Stack.DataVolume)).Code -ne 0) {
+        Invoke-Docker @("volume", "create", $Stack.DataVolume) | Out-Null
+        Write-Result "OK" "volumen $($Stack.DataVolume) creado"
+    }
     $a = @("up", "-d")
     if ($Build) { $a += "--build" }
     Invoke-Compose $Stack $a
@@ -230,6 +254,15 @@ function Show-Status {
                     else {
                         $code = (Invoke-WebRequest "http://127.0.0.1:$($s.Port)/healthz" -UseBasicParsing -TimeoutSec 3).StatusCode
                         $detail += " | /healthz=$code"
+                        if ($s.DataVolume) {
+                            $chk = Invoke-Shared $s @("check")
+                            if ($chk.Json -and $chk.Json.exists) {
+                                $ver = @($chk.Json.migrations.applied | Sort-Object)[-1]
+                                if ($null -eq $ver) { $ver = 0 }
+                                $detail += " | sqlite=$([math]::Round($chk.Json.bytes / 1KB, 1)) KB esquema=$ver ok=$($chk.Json.ok)"
+                            }
+                            else { $detail += " | sqlite=sin base" }
+                        }
                     }
                 }
                 catch { $detail += " | sin respuesta" }
@@ -264,7 +297,9 @@ function Show-Logs {
 # backup / restore
 # --------------------------------------------------------------------------- #
 function Backup-Stack {
-    param($Stack)
+    # -Safety: backup previo a un restore; si la app no corre se omite SQLite con aviso
+    # (el restore aparta los archivos actuales sin borrarlos).
+    param($Stack, [switch]$Safety)
     $i = Get-ContainerInfo $Stack.Valkey
     if (-not $i -or $i.State -ne "running") {
         Write-Result "WARN" "$($Stack.Valkey) no esta en ejecucion; se omite el backup de $($Stack.Name)."
@@ -298,7 +333,66 @@ function Backup-Stack {
     [IO.File]::WriteAllText((Join-Path $dest "info.txt"), $info, (New-Object Text.UTF8Encoding $false))
     $size = [math]::Round((Get-Item (Join-Path $dest "dump.rdb")).Length / 1MB, 1)
     Write-Result "OK" "backup $($Stack.Name): $dest ($size MB, $keys claves)"
+    if ($Stack.DataVolume) { Backup-Sqlite $Stack $dest $ts -Safety:$Safety }
     $dest
+}
+
+function Backup-Sqlite {
+    param($Stack, [string]$Dest, [string]$Ts, [switch]$Safety)
+    $a = Get-ContainerInfo $Stack.App
+    if (-not $a -or $a.State -ne "running") {
+        if ($Safety) { Write-Result "WARN" "$($Stack.App) no esta en ejecucion; el backup de seguridad no incluye SQLite."; return }
+        throw "$($Stack.App) debe estar en ejecucion para el backup de SQLite."
+    }
+    $mounts = ((Get-DockerOutput @("inspect", $Stack.App, "--format", '{{range .Mounts}}{{.Name}}|{{.Destination}} {{end}}')).Lines -join " ")
+    if ($mounts -notmatch [regex]::Escape("$($Stack.DataVolume)|$($Stack.DataDir)")) {
+        # Contenedor anterior a la Fase 2 (sin volumen SQLite): no hay base que respaldar.
+        Write-Result "WARN" "$($Stack.App) no monta $($Stack.DataVolume); el backup solo incluye Valkey."
+        return
+    }
+    # La copia se prepara en el volumen (no en /tmp, que es tmpfs y cuenta contra mem_limit).
+    $staging = "$($Stack.DataDir)/backup/context-$Ts.db"
+    try {
+        $b = Invoke-Shared $Stack @("backup", $staging)
+        if ($b.Code -ne 0 -or -not $b.Json -or $b.Json.integrity -ne "ok") { throw "backup de SQLite fallo: $($b.Raw)" }
+        $local = Join-Path $Dest "context.db"
+        Invoke-Docker @("cp", "$($Stack.App):$staging", $local)
+    }
+    finally {
+        $null = Get-DockerOutput @("exec", $Stack.App, "rm", "-f", $staging)
+    }
+    $hash = (Get-FileHash $local -Algorithm SHA256).Hash.ToLower()
+    if ($hash -ne $b.Json.sha256) { throw "SHA-256 de context.db no coincide tras docker cp." }
+    [IO.File]::WriteAllText((Join-Path $Dest "context.db.sha256"), "$hash  context.db`n", (New-Object Text.UTF8Encoding $false))
+    [IO.File]::AppendAllText((Join-Path $Dest "info.txt"), "sqlite_bytes=$($b.Json.bytes)`nsqlite_schema=$($b.Json.schema_version)`n", (New-Object Text.UTF8Encoding $false))
+    Write-Result "OK" "backup SQLite: context.db ($([math]::Round($b.Json.bytes / 1KB, 1)) KB, esquema $($b.Json.schema_version), integrity ok)"
+}
+
+function Test-SqliteBackup {
+    # Verifica context.db de un backup sin modificarlo: SHA-256, integrity_check y que la
+    # imagen actual conozca todas sus migraciones (si no, el servicio no arrancaria).
+    param($Stack, [string]$Src)
+    $db = Join-Path $Src "context.db"
+    $shaFile = Join-Path $Src "context.db.sha256"
+    if (Test-Path $shaFile) {
+        $expected = ((Get-Content $shaFile -TotalCount 1) -split '\s+')[0].ToLower()
+        if ($expected -ne (Get-FileHash $db -Algorithm SHA256).Hash.ToLower()) { throw "SHA-256 de context.db no coincide. No se restaura." }
+        Write-Result "OK" "SHA-256 de context.db verificado"
+    }
+    else { Write-Result "WARN" "El backup no tiene context.db.sha256; no se puede verificar su integridad." }
+    $py = "import json,sqlite3; from shared import db; " +
+        "c=sqlite3.connect('file:/restore/context.db?mode=ro&immutable=1', uri=True); " +
+        "chk=[r[0] for r in c.execute('PRAGMA integrity_check')]; " +
+        "t=c.execute('SELECT 1 FROM sqlite_master WHERE name=?', ('schema_migrations',)).fetchone(); " +
+        "ap={r[0] for r in c.execute('SELECT version FROM schema_migrations')} if t else set(); " +
+        "print(json.dumps({'integrity': chk[:5], 'applied': sorted(ap), 'unknown': sorted(ap - {m.version for m in db.discover()})}))"
+    $r = Invoke-AppImageRun $Stack @("-v", "${Src}:/restore:ro", "--entrypoint", "/app/.venv/bin/python", $Stack.AppImage, "-c", $py)
+    $j = $null
+    try { $j = ($r.Lines -join "`n") | ConvertFrom-Json } catch { }
+    if ($r.Code -ne 0 -or -not $j) { throw "No se pudo verificar context.db con $($Stack.AppImage)." }
+    if ((@($j.integrity) -join "") -ne "ok") { throw "context.db no supera integrity_check: $($j.integrity -join '; ')" }
+    if (@($j.unknown).Count -gt 0) { throw "context.db tiene migraciones que $($Stack.AppImage) no conoce: $($j.unknown -join ', ')" }
+    Write-Result "OK" "context.db: integrity ok, migraciones aplicadas: $(@($j.applied).Count)"
 }
 
 function Restore-Stack {
@@ -321,6 +415,9 @@ function Restore-Stack {
     $check = Get-DockerOutput @("run", "--rm", "-v", "${src}:/restore:ro", "--entrypoint", "valkey-check-rdb", $image, "/restore/dump.rdb")
     if (-not ($check.Lines -match 'RDB looks OK')) { throw "valkey-check-rdb rechazo el backup: $($check.Lines | Select-Object -Last 3)" }
     Write-Result "OK" "valkey-check-rdb: el RDB es valido"
+    $hasDb = [bool]$Stack.DataVolume -and (Test-Path (Join-Path $src "context.db"))
+    if ($hasDb) { Test-SqliteBackup $Stack $src }
+    elseif ($Stack.DataVolume) { Write-Result "WARN" "El backup no incluye context.db; SQLite no se restaura." }
     if ($VerifyOnly) { return }
 
     if (-not $Force) {
@@ -328,13 +425,14 @@ function Restore-Stack {
         Write-Host "Se restauraria $src en el volumen '$($Stack.Volume)' del stack $($Stack.Name)."
         Write-Host "Pasos: backup de seguridad, detener el stack, apartar appendonlydir y dump.rdb actuales"
         Write-Host "(se renombran, no se borran), cargar el RDB, reconstruir el AOF y arrancar."
+        if ($hasDb) { Write-Host "Tambien se restaura context.db en '$($Stack.DataVolume)'; context.db* actuales se renombran como *.pre-restore-<fecha>." }
         Write-Host "Repita el comando con -Force para ejecutarlo."
         exit 2
     }
 
     $running = Get-ContainerInfo $Stack.Valkey
     if ($running -and $running.State -eq "running") {
-        $safety = Backup-Stack $Stack
+        $safety = Backup-Stack $Stack -Safety
         Write-Host "Backup de seguridad: $safety"
     }
     Stop-Stack $Stack
@@ -375,6 +473,15 @@ function Restore-Stack {
         $null = Get-DockerOutput @("rm", "-f", $loader)
     }
     Write-Result "OK" "AOF reconstruido. Los archivos previos quedaron como *.pre-restore-$ts en el volumen."
+    if ($hasDb) {
+        # Lo hace el UID de la imagen (10001), sin root. La copia llega de Windows con modo 0755.
+        $d = $Stack.DataDir
+        $copy = "set -e; for f in context.db context.db-wal context.db-shm; do if [ -e $d/`$f ]; then mv $d/`$f $d/`$f.pre-restore-$ts; fi; done; " +
+            "cp /restore/context.db $d/context.db; chmod 0640 $d/context.db"
+        $r = Invoke-AppImageRun $Stack @("-v", "$($Stack.DataVolume):$d", "-v", "${src}:/restore:ro", "--entrypoint", "sh", $Stack.AppImage, "-c", $copy)
+        if ($r.Code -ne 0) { throw "No se pudo copiar context.db al volumen $($Stack.DataVolume)." }
+        Write-Result "OK" "context.db restaurado. Los archivos previos quedaron como context.db*.pre-restore-$ts en el volumen."
+    }
     Start-Stack $Stack
     $db = (Invoke-ValkeyCli $Stack "DBSIZE") -join ""
     Write-Result "OK" "restore $($Stack.Name) completo: $db claves"
@@ -426,6 +533,7 @@ function Invoke-Doctor {
         }
         foreach ($pair in @(@($s.Valkey, $iv), @($s.App, $ia))) {
             if ($pair[1].State -eq "running" -and $pair[1].Health -eq "healthy") { Write-Result "OK" "$($pair[0]) healthy" }
+            elseif ($pair[1].State -eq "restarting") { Write-Result "FAIL" "$($pair[0]) se reinicia en bucle; revise: .\ai-context.ps1 logs -Target $($s.Name)" }
             elseif ($pair[1].State -ne "running") { Write-Result "WARN" "$($pair[0]) detenido ($($pair[1].State))" }
             else { Write-Result "FAIL" "$($pair[0]) salud: $($pair[1].Health)" }
         }
@@ -447,6 +555,28 @@ function Invoke-Doctor {
         $uid = ((Get-DockerOutput @("exec", $s.App, "id", "-u")).Lines -join "").Trim()
         if ($hp[0] -eq "true" -and $hp[1] -match "ALL" -and $hp[2] -match "no-new-privileges" -and $uid -eq "10001") { Write-Result "OK" "$($s.App): read_only, cap_drop ALL, no-new-privileges, UID 10001" }
         else { Write-Result "FAIL" "$($s.App): hardening incompleto ($h, uid=$uid)" }
+
+        if ($s.DataVolume) {
+            $mounts = ((Get-DockerOutput @("inspect", $s.App, "--format", '{{range .Mounts}}{{.Name}}|{{.Destination}}|{{.RW}} {{end}}')).Lines -join " ")
+            if ($mounts -match [regex]::Escape("$($s.DataVolume)|$($s.DataDir)|true")) { Write-Result "OK" "SQLite: volumen $($s.DataVolume) montado en $($s.DataDir)" }
+            else { Write-Result "FAIL" "SQLite: $($s.DataVolume) no esta montado en $($s.DataDir) (recree con .\ai-context.ps1 start -Target $($s.Name) -Build)" }
+            if ((Get-DockerOutput @("exec", $s.App, "test", "-w", $s.DataDir)).Code -eq 0) { Write-Result "OK" "SQLite: $($s.DataDir) escribible por UID $uid" }
+            else { Write-Result "FAIL" "SQLite: $($s.DataDir) no es escribible por UID $uid" }
+            $chk = Invoke-Shared $s @("check")
+            $j = $chk.Json
+            if ($chk.Code -eq 0 -and $j -and $j.ok) {
+                $ver = @($j.migrations.applied | Sort-Object)[-1]
+                if ($null -eq $ver) { $ver = 0 }
+                Write-Result "OK" "SQLite: integrity ok, journal_mode $($j.journal_mode), esquema $ver, $([math]::Round($j.bytes / 1KB, 1)) KB"
+            }
+            elseif ($j -and $j.error) { Write-Result "FAIL" "SQLite: $($j.error)" }
+            elseif ($j -and -not $j.exists) { Write-Result "FAIL" "SQLite: no existe $($j.path)" }
+            elseif ($j) {
+                $m = $j.migrations
+                Write-Result "FAIL" ("SQLite: integrity={0} journal_mode={1} pendientes=[{2}] alteradas=[{3}] desconocidas=[{4}]" -f ($j.integrity -join ';'), $j.journal_mode, ($m.pending -join ','), ($m.mismatched -join ','), ($m.unknown -join ','))
+            }
+            else { Write-Result "FAIL" "SQLite: python -m shared check no respondio ($($chk.Raw))" }
+        }
 
         try {
             $code = (Invoke-WebRequest "http://127.0.0.1:$($s.Port)/healthz" -UseBasicParsing -TimeoutSec 3).StatusCode
