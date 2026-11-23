@@ -1,6 +1,7 @@
 # Operación de IA Context
 
-Estado tras la Fase 4 (2026-11-23: persistencia SQLite, Execution Ledger y Memory Engine en `context`). Para el diseño y las decisiones de
+Estado tras la Fase 5 (2026-11-23: persistencia SQLite, Execution Ledger, Memory Engine e
+Invalidation Engine en `context`). Para el diseño y las decisiones de
 arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase0-baseline.md`.
 
 ## Estructura
@@ -13,6 +14,7 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 │   ├── shared/             Persistencia SQLite (Fase 2) y redacción de secretos (Fase 3)
 │   ├── execution_ledger/   Execution Ledger (Fase 3)
 │   ├── memory_engine/      Memory Engine (Fase 4)
+│   ├── invalidation_engine/ Invalidation Engine (Fase 5)
 │   ├── migrations/         Migraciones SQLite NNNN_<nombre>.sql
 │   ├── Dockerfile  compose.yml  pyproject.toml  uv.lock
 │   ├── scripts/            index-*, register-project, discover-projects, valkey-acl
@@ -57,7 +59,7 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 .\ai-context.ps1 restore -Target context|pg -From .\backups\<carpeta> [-VerifyOnly] [-Force]
 .\ai-context.ps1 ledger  [-State <estado>] [-All] [-Limit 50]
 .\ai-context.ps1 ledger  -Operation <id> [-Resolve succeeded|failed|abandoned -Note "<texto>"]
-.\ai-context.ps1 memory  [-Show <id>] [-Approve <id> | -Reject <id>] [-Version n] [-Keygen [-Rotate]]
+.\ai-context.ps1 memory  [-Show <id>] [-Approve <id> | -Reject <id>] [-Version n] [-Keygen [-Rotate]] [-Stale]
 ```
 
 - `start` se niega si un contenedor con el mismo nombre pertenece a otro proyecto Compose.
@@ -107,6 +109,22 @@ y modelo de amenazas en `docs/fase4-plan.md`). Tools: `memory_propose_tool`, `me
 - `doctor` da FAIL si no coinciden la clave montada, la fijada y la privada del usuario, si la
   auditoría encadenada está rota o si hay memorias aprobadas sin firma válida.
 - Riesgo aceptado: quien tenga acceso a Docker puede alterar el despliegue (decisión D3).
+
+### Invalidation Engine (Fase 5)
+
+Detecta memorias desactualizadas por cambios en el código (diseño en `docs/fase5-plan.md`).
+
+- Al proponer, cada evidencia se liga al `sha256` que su archivo tiene en el índice del proyecto
+  (queda dentro del contenido firmado). Una ruta que no está en el índice se rechaza.
+- Frescura: `fresh`, `stale` (un archivo ligado cambió o ya no está), `unknown` (índice no
+  disponible) o `unbound` (sin evidencias). `memory_search_tool` oculta las `stale` salvo
+  `include_stale=true` e informa cuántas ocultó (`stale_hidden`).
+- El índice es la referencia: un archivo editado no invalida nada hasta el siguiente reindexado.
+- El servicio barre cada 30 s los proyectos cuyo `index_version` cambió y registra los cambios de
+  estado (solo anexar). Un cambio deshecho antes del siguiente barrido no queda en el historial.
+- `memory -Stale` lista las aprobadas desactualizadas con el archivo y los hashes; `doctor` da WARN
+  si hay alguna. Revalidar es proponer una versión nueva y aprobarla.
+- CLI: `docker exec context-mcp /app/.venv/bin/python -m invalidation_engine stale|sweep|events`.
 
 ### Restauración
 

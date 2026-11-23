@@ -22,7 +22,8 @@
       memory  Memory Engine de context: sin opciones lista las propuestas pendientes;
               -Show <id> [-Version n] muestra una; -Approve <id> o -Reject <id>
               [-Version n] la decide con su firma (Windows pide la contrasena de la
-              clave); -Keygen [-Rotate] crea o rota la clave de aprobacion
+              clave); -Keygen [-Rotate] crea o rota la clave de aprobacion;
+              -Stale lista las aprobadas cuya evidencia cambio en el indice
 
     -Target context|pg|all (por defecto all). Orden de arranque: context, pg.
     Orden de parada: pg, context.
@@ -70,7 +71,8 @@ param(
     [string]$Reject,
     [int]$Version = 0,
     [switch]$Keygen,
-    [switch]$Rotate
+    [switch]$Rotate,
+    [switch]$Stale
 )
 
 $ErrorActionPreference = "Stop"
@@ -757,6 +759,14 @@ function Test-MemoryHealth {
         Write-Result "FAIL" "memory: $($st.Json.approved_memories - $st.Json.approved_verified) memorias marcadas como aprobadas sin firma valida"
     }
     else { Write-Result "OK" "memory: $($st.Json.approved_verified) memorias aprobadas, todas con firma valida" }
+    $sl = Get-DockerOutput @("exec", $Stack.App, "/app/.venv/bin/python", "-m", "invalidation_engine", "stale")
+    $sj = $null
+    $parsed = $false
+    try { $sj = ($sl.Lines -join "`n") | ConvertFrom-Json; $parsed = $true } catch { }
+    $stale = @($sj | Where-Object { $_ })
+    if ($sl.Code -ne 0 -or -not $parsed) { Write-Result "FAIL" "invalidation: no responde ($($sl.Lines -join ' '))" }
+    elseif ($stale.Count -gt 0) { Write-Result "WARN" "invalidation: $($stale.Count) memorias aprobadas desactualizadas (.\ai-context.ps1 memory -Stale)" }
+    else { Write-Result "OK" "invalidation: ninguna memoria aprobada desactualizada" }
 }
 
 function Invoke-Memory {
@@ -775,6 +785,23 @@ function Invoke-Memory {
         return
     }
     . (Join-Path $scripts "memory-common.ps1")
+    if ($Stale) {
+        $r = Get-DockerOutput @("exec", $s.App, "/app/.venv/bin/python", "-m", "invalidation_engine", "stale")
+        $j = $null
+        try { $j = ($r.Lines -join "`n") | ConvertFrom-Json } catch { }
+        if ($r.Code -ne 0) { Write-Result "FAIL" "memory -Stale: $($r.Lines -join ' ')"; exit 1 }
+        $rows = @($j | Where-Object { $_ })
+        if ($rows.Count -eq 0) { Write-Result "OK" "ninguna memoria aprobada esta desactualizada"; return }
+        foreach ($m in $rows) {
+            Write-Host ("{0}  v{1}  {2}  {3}" -f $m.memory_id, $m.version, $m.scope, $m.title) -ForegroundColor Yellow
+            foreach ($x in @($m.reasons)) {
+                $now = if ($x.actual) { $x.actual.Substring(0, 12) + "..." } else { "(ya no esta en el indice)" }
+                Write-Host ("    {0}:{1}  ligado {2}...  ahora {3}" -f $x.project, $x.path, $x.expected.Substring(0, 12), $now)
+            }
+        }
+        Write-Host "Para revalidar: proponer una version nueva (memory_propose_tool con memory_id) y aprobarla."
+        return
+    }
     if ($Show) {
         $cli = @("show", $Show)
         if ($Version -gt 0) { $cli += @("--version", "$Version") }

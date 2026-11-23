@@ -221,13 +221,17 @@ class MemoryEngine:
     # ------------------------------------------------------------------ #
     def propose(self, scope: str, kind: str, title: str, body: str, tags=None, evidence=None,
                 memory_id: str | None = None, proposed_by: str | None = None,
-                allowed_scopes: tuple[str, ...] | None = None) -> dict:
+                allowed_scopes: tuple[str, ...] | None = None, binder=None) -> dict:
+        """`binder` (Fase 5): liga cada evidencia al sha256 del índice (añade `project` y
+        `sha256`, que quedan dentro del contenido firmado) y guarda las ligaduras."""
         if kind not in KINDS:
             raise MemoryEngineError("invalid_argument", f"'kind' debe ser uno de {', '.join(KINDS)}.")
         title = _clean_text("title", title, MAX_TITLE)
         body = _clean_text("body", body, MAX_BODY)
         tags = _clean_tags(tags)
         evidence = _clean_evidence(evidence)
+        if binder is not None:
+            evidence = binder.bind(evidence)
         by = redact(proposed_by.strip())[:64] if isinstance(proposed_by, str) and proposed_by.strip() else None
 
         def fn(conn, now):
@@ -249,6 +253,8 @@ class MemoryEngine:
                 "INSERT INTO memory_version (memory_id, version, kind, title, body, tags, evidence, content_hash, "
                 "state, proposed_by, proposed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?)",
                 (mid, version, kind, title, body, signing.canonical(tags), signing.canonical(evidence), h, by, now))
+            if binder is not None:
+                binder.record(conn, mid, version, evidence, now)
             self._audit(conn, now, "client", "propose",
                         {"memory_id": mid, "version": version, "content_hash": h, "scope": mscope, "by": by})
             return {"status": "proposed", "memory_id": mid, "version": version, "scope": mscope,
