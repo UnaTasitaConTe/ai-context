@@ -30,7 +30,8 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | 1.10 Registro de los MCP en Claude Code                              | Hecho (alcance `user`), ver sección 4 |
 | 2. Persistencia SQLite                                               | Hecha (2026-11-23), ver `fase2-plan.md` |
 | 3. Execution Ledger                                                  | Hecha (2026-11-23), ver `fase3-plan.md` |
-| 4 a 8                                                                | Sin iniciar                           |
+| 4. Memory Engine                                                     | Hecha (2026-11-23), ver `fase4-plan.md` |
+| 5 a 8                                                                | Sin iniciar                           |
 
 Estado operativo verificado:
 
@@ -224,8 +225,8 @@ git log --oneline -n 8                 # dónde terminó el trabajo
 .\ai-context.ps1 status
 ```
 
-Después: pedir autorización para la Fase 4 (Fases 2 y 3 cerradas; detalle en `docs/fase2-plan.md`
-y `docs/fase3-plan.md`). Documentación relacionada:
+Después: pedir autorización para la Fase 5 (Fases 2 a 4 cerradas; detalle en `docs/fase2-plan.md`,
+`docs/fase3-plan.md` y `docs/fase4-plan.md`). Documentación relacionada:
 `docs/operacion.md` (comandos y reversión), `docs/fase0-baseline.md` (línea base) y `docs/rules.md`
 (PBI de arquitectura de referencia).
 

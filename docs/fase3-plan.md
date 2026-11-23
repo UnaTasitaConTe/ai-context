@@ -153,7 +153,7 @@ el ledger está dentro de `context.db`.
 | 3.0       | Hecho: `backups\context-20261123-131448`; tools idénticas a la foto posterior a la Fase 2            |
 | 3.1 a 3.7 | Hecho: `migrations/0001_execution_ledger.sql`, `execution_ledger/` (`ledger.py`, `__main__.py`), `shared/redaction.py`, 7 tools e hilo `ledger-sweeper` en `mcp_server.py`, registro del reindexado en `shim.py`, comando `ledger` y aviso de `doctor` en `ai-context.ps1`, Dockerfile y `pyproject.toml`; 159 pruebas en verde (88 previas y 71 nuevas) |
 | 3.8       | Hecho: prueba en un stack aislado (ver abajo); todo eliminado al terminar                            |
-| 3.9       | Hecho (ver abajo), salvo la resolución humana de la operación de aceptación `non_idempotent`, que queda para el usuario |
+| 3.9       | Hecho (ver abajo). La resolución humana de la operación de aceptación `non_idempotent` la hizo el usuario el 2026-11-23 con `ai-context.ps1 ledger -Resolve abandoned` |
 | 3.10      | Hecho: `operacion.md`, `hoja-de-ruta.md` y este documento                                           |
 
 Despliegue y validación en producción (paso 3.9, 2026-11-23):

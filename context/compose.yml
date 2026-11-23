@@ -65,6 +65,10 @@ services:
       # Registro de proyectos del host, solo lectura.
       - ./projects.json:/app/projects.json:ro
       - sqlite_data:/var/lib/ai-context
+      # Clave PUBLICA de aprobacion de memorias (Fase 4), solo lectura. La privada
+      # nunca sale del almacen CNG del usuario. Se monta la carpeta (no el archivo)
+      # para que Docker no cree un directorio si el archivo aun no existe.
+      - ${LOCALAPPDATA:?Defina LOCALAPPDATA}/ai-context:/run/ai-context:ro
     read_only: true
     tmpfs:
       - /tmp

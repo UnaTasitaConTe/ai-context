@@ -1,6 +1,6 @@
 # Operación de IA Context
 
-Estado tras la Fase 3 (2026-11-23: persistencia SQLite y Execution Ledger en `context`). Para el diseño y las decisiones de
+Estado tras la Fase 4 (2026-11-23: persistencia SQLite, Execution Ledger y Memory Engine en `context`). Para el diseño y las decisiones de
 arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase0-baseline.md`.
 
 ## Estructura
@@ -12,6 +12,7 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 │   ├── repo_context/       Código (el nombre del paquete no cambia: lo usa Kiro)
 │   ├── shared/             Persistencia SQLite (Fase 2) y redacción de secretos (Fase 3)
 │   ├── execution_ledger/   Execution Ledger (Fase 3)
+│   ├── memory_engine/      Memory Engine (Fase 4)
 │   ├── migrations/         Migraciones SQLite NNNN_<nombre>.sql
 │   ├── Dockerfile  compose.yml  pyproject.toml  uv.lock
 │   ├── scripts/            index-*, register-project, discover-projects, valkey-acl
@@ -56,6 +57,7 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 .\ai-context.ps1 restore -Target context|pg -From .\backups\<carpeta> [-VerifyOnly] [-Force]
 .\ai-context.ps1 ledger  [-State <estado>] [-All] [-Limit 50]
 .\ai-context.ps1 ledger  -Operation <id> [-Resolve succeeded|failed|abandoned -Note "<texto>"]
+.\ai-context.ps1 memory  [-Show <id>] [-Approve <id> | -Reject <id>] [-Version n] [-Keygen [-Rotate]]
 ```
 
 - `start` se niega si un contenedor con el mismo nombre pertenece a otro proyecto Compose.
@@ -85,6 +87,26 @@ shim queda registrado como `operation_type=reindex`.
   `abandoned` permite un nuevo intento. Queda registrada, pero no es infalsificable: quien tenga
   acceso a Docker puede ejecutarla (la aprobación firmada es de la Fase 4).
 - El historial es solo anexar: los eventos no se pueden modificar ni borrar.
+
+### Memory Engine (Fase 4)
+
+Memorias sobre el código que solo se recuperan tras la aprobación firmada de una persona (diseño
+y modelo de amenazas en `docs/fase4-plan.md`). Tools: `memory_propose_tool`, `memory_search_tool`,
+`memory_get_tool` y `memory_proposals_tool`. No hay tool de aprobación.
+
+- `memory` sin opciones lista las propuestas pendientes; `-Show <id>` muestra una.
+- `-Approve <id>` o `-Reject <id>` ejecuta `context\scripts\memory-approve.ps1`: muestra el texto
+  exacto que se firma, pide escribir el id y firma con la clave CNG (Windows pide su contraseña).
+- `-Keygen` crea la clave (una vez) y la fija en el servicio; `-Keygen -Rotate` la rota con la
+  firma de la actual. La clave privada no es exportable ni se puede respaldar: si se pierde o se
+  borra (borrarla no pide contraseña), hace falta una nueva y reinicializar la fijada
+  (`docker exec context-mcp /app/.venv/bin/python -m memory_engine reset-keys --note "..."` y luego
+  `-Keygen`), lo que queda en la auditoría.
+- Clave pública: `%LOCALAPPDATA%\ai-context\memory-approver.pub.json`, montada `:ro` en
+  `/run/ai-context`. El servicio verifica con la clave fijada en la base, no con el archivo.
+- `doctor` da FAIL si no coinciden la clave montada, la fijada y la privada del usuario, si la
+  auditoría encadenada está rota o si hay memorias aprobadas sin firma válida.
+- Riesgo aceptado: quien tenga acceso a Docker puede alterar el despliegue (decisión D3).
 
 ### Restauración
 

@@ -19,6 +19,10 @@
               necesitan atencion; -State <estado> o -All para filtrar; -Operation <id>
               muestra el detalle; -Operation <id> -Resolve succeeded|failed|abandoned
               -Note "<texto>" las resuelve como persona (abandoned permite reintentar)
+      memory  Memory Engine de context: sin opciones lista las propuestas pendientes;
+              -Show <id> [-Version n] muestra una; -Approve <id> o -Reject <id>
+              [-Version n] la decide con su firma (Windows pide la contrasena de la
+              clave); -Keygen [-Rotate] crea o rota la clave de aprobacion
 
     -Target context|pg|all (por defecto all). Orden de arranque: context, pg.
     Orden de parada: pg, context.
@@ -36,7 +40,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("start", "stop", "status", "logs", "doctor", "backup", "restore", "ledger")]
+    [ValidateSet("start", "stop", "status", "logs", "doctor", "backup", "restore", "ledger", "memory")]
     [string]$Command,
 
     [ValidateSet("context", "pg", "all")]
@@ -58,7 +62,15 @@ param(
     [string]$Resolve,
     [string]$Note,
     [int]$Limit = 50,
-    [switch]$All
+    [switch]$All,
+
+    # memory (Memory Engine del stack context)
+    [string]$Show,
+    [string]$Approve,
+    [string]$Reject,
+    [int]$Version = 0,
+    [switch]$Keygen,
+    [switch]$Rotate
 )
 
 $ErrorActionPreference = "Stop"
@@ -588,6 +600,7 @@ function Invoke-Doctor {
                 if ($lg.Code -ne 0 -or -not $lj) { Write-Result "FAIL" "ledger: no responde ($($lg.Lines -join ' '))" }
                 elseif ([int]$lj.attention -gt 0) { Write-Result "WARN" "ledger: $($lj.attention) operaciones necesitan atencion (.\ai-context.ps1 ledger)" }
                 else { Write-Result "OK" "ledger: ninguna operacion necesita atencion" }
+                Test-MemoryHealth $s
             }
             elseif ($j -and $j.error) { Write-Result "FAIL" "SQLite: $($j.error)" }
             elseif ($j -and -not $j.exists) { Write-Result "FAIL" "SQLite: no existe $($j.path)" }
@@ -709,6 +722,83 @@ function Invoke-Ledger {
 }
 
 # --------------------------------------------------------------------------- #
+# memory (Memory Engine de context)
+# --------------------------------------------------------------------------- #
+function Test-MemoryHealth {
+    # doctor: clave fijada = clave publica montada = clave CNG del usuario; auditoria
+    # encadenada intacta; toda memoria aprobada tiene una firma valida.
+    param($Stack)
+    . (Join-Path (Join-Path $Stack.Dir "scripts") "memory-common.ps1")
+    $ks = Invoke-MemCli $Stack.App @("key-status")
+    if ($ks.Code -ne 0 -or -not $ks.Json) { Write-Result "FAIL" "memory: key-status no responde ($($ks.Raw))"; return }
+    $active = $ks.Json.active
+    if (-not $active) {
+        Write-Result "WARN" "memory: no hay clave de aprobacion fijada (.\ai-context.ps1 memory -Keygen)"
+    }
+    else {
+        $cfg = Get-MemKeyConfig $script:MemDefaultKeyDir
+        $local = $null
+        if ($cfg) {
+            $k = Open-MemKey $cfg.key_name
+            if ($k) { try { $local = (Get-MemPublicKey $k).key_id } finally { $k.Dispose() } }
+        }
+        if (-not $ks.Json.file.matches_active) { Write-Result "FAIL" "memory: la clave publica montada no coincide con la fijada ($($active.key_id))" }
+        elseif (-not $local) { Write-Result "FAIL" "memory: la clave privada de aprobacion no existe en este usuario (no se podra aprobar)" }
+        elseif ($local -ne $active.key_id) { Write-Result "FAIL" "memory: la clave privada local ($local) no es la fijada ($($active.key_id))" }
+        else { Write-Result "OK" "memory: clave de aprobacion fijada y presente ($($active.key_id.Substring(0, 16))...)" }
+    }
+    $au = Invoke-MemCli $Stack.App @("verify-audit")
+    if ($au.Code -ne 0 -or -not $au.Json) { Write-Result "FAIL" "memory: verify-audit no responde ($($au.Raw))" }
+    elseif (-not $au.Json.ok) { Write-Result "FAIL" "memory: auditoria rota en la entrada $($au.Json.broken_at)" }
+    else { Write-Result "OK" "memory: auditoria encadenada intacta ($($au.Json.entries) entradas)" }
+    $st = Invoke-MemCli $Stack.App @("stats")
+    if ($st.Code -ne 0 -or -not $st.Json) { Write-Result "FAIL" "memory: stats no responde ($($st.Raw))" }
+    elseif ($st.Json.approved_memories -ne $st.Json.approved_verified) {
+        Write-Result "FAIL" "memory: $($st.Json.approved_memories - $st.Json.approved_verified) memorias marcadas como aprobadas sin firma valida"
+    }
+    else { Write-Result "OK" "memory: $($st.Json.approved_verified) memorias aprobadas, todas con firma valida" }
+}
+
+function Invoke-Memory {
+    $s = $Stacks["context"]
+    $a = Get-ContainerInfo $s.App
+    if (-not $a -or $a.State -ne "running") { throw "$($s.App) debe estar en ejecucion." }
+    $scripts = Join-Path $s.Dir "scripts"
+    if ($Keygen) {
+        & (Join-Path $scripts "memory-keygen.ps1") -Container $s.App -Rotate:$Rotate
+        return
+    }
+    if ($Approve -or $Reject) {
+        if ($Approve -and $Reject) { throw "Use -Approve o -Reject, no ambos." }
+        $id = if ($Approve) { $Approve } else { $Reject }
+        & (Join-Path $scripts "memory-approve.ps1") -MemoryId $id -Version $Version -Reject:([bool]$Reject) -Container $s.App
+        return
+    }
+    . (Join-Path $scripts "memory-common.ps1")
+    if ($Show) {
+        $cli = @("show", $Show)
+        if ($Version -gt 0) { $cli += @("--version", "$Version") }
+        $r = Invoke-MemCli $s.App $cli
+        if ($r.Code -ne 0 -or -not $r.Json) { Write-Result "FAIL" "memory: $($r.Raw)"; exit 1 }
+        $c = [string]$r.Json.canonical | ConvertFrom-Json
+        Write-Host ("{0}  version {1}  estado={2}  alcance={3}  tipo={4}" -f $Show, $r.Json.version, $r.Json.state, $c.scope, $c.kind)
+        Write-Host "titulo: $($c.title)"
+        Write-Host "etiquetas: $(@($c.tags) -join ', ')"
+        Write-Host $c.body
+        foreach ($e in @($c.evidence)) { if ($e) { Write-Host ("- {0} {1} {2} {3}" -f $e.path, $e.lines, $e.sha256, $e.note) } }
+        return
+    }
+    $r = Invoke-MemCli $s.App @("pending", "--limit", "$Limit")
+    if ($r.Code -ne 0) { Write-Result "FAIL" "memory: $($r.Raw)"; exit 1 }
+    # "[]" llega como $null desde ConvertFrom-Json en PowerShell 5.1.
+    $rows = @($r.Json | Where-Object { $_ })
+    if ($rows.Count -eq 0) { Write-Result "OK" "no hay propuestas de memoria pendientes"; return }
+    $rows | Select-Object memory_id, version, scope, kind, title, proposed_by,
+        @{ n = "propuesta"; e = { Format-LedgerTime $_.proposed_at } } |
+        Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
+}
+
+# --------------------------------------------------------------------------- #
 # Despacho
 # --------------------------------------------------------------------------- #
 switch ($Command) {
@@ -723,4 +813,5 @@ switch ($Command) {
         Restore-Stack (@(Get-Selected)[0])
     }
     "ledger" { Invoke-Ledger }
+    "memory" { Invoke-Memory }
 }
