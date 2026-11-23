@@ -59,7 +59,7 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 .\ai-context.ps1 restore -Target context|pg -From .\backups\<carpeta> [-VerifyOnly] [-Force]
 .\ai-context.ps1 ledger  [-State <estado>] [-All] [-Limit 50]
 .\ai-context.ps1 ledger  -Operation <id> [-Resolve succeeded|failed|abandoned -Note "<texto>"]
-.\ai-context.ps1 memory  [-Show <id>] [-Approve <id> | -Reject <id>] [-Version n] [-Keygen [-Rotate]] [-Stale]
+.\ai-context.ps1 memory  [-Show <id>] [-Approve <id> | -Reject <id>] [-Version n] [-Keygen [-Rotate] [-NoPassword]] [-Stale]
 ```
 
 - `start` se niega si un contenedor con el mismo nombre pertenece a otro proyecto Compose.
@@ -158,13 +158,38 @@ Los nombres de servidor (`repo-context`, `postgres-cache`) no cambian.
 
 - Dos namespaces en el Valkey de `context` sin proyecto registrado (21 frente a 19 proyectos).
 - Claves `pgmcp:v1:*` antiguas siguen en el volumen de `context` (no se tocaron).
-- El hook de reindexado automático documentado en el README no está instalado.
+- El hook de reindexado automático de Kiro documentado en el README no está instalado (Fase 7);
+  en Claude Code sí (Fase 8).
 - `registry.normalize` no resuelve `..` en rutas de Windows (no explotable hoy).
 
 ## Claude Code
 
 Los dos MCP están registrados en alcance `user` (`claude mcp get repo-context`). El workspace sale del
 directorio desde el que se lanza Claude Code. Detalle y comandos en `docs/hoja-de-ruta.md`, sección 4.
+
+Integración de la Fase 8 (diseño y pruebas en `docs/fase8-plan.md`):
+
+- `repo-context` se registra con `REPO_CONTEXT_CLIENT=claude`: el shim lo inyecta como `client` en el
+  ledger y en las propuestas de memoria. El shim se reconecta solo si `context-mcp` se reinicia.
+- Hooks en `~/.claude/settings.json`, todos con
+  `context\.venv\Scripts\python.exe -m repo_context.claude_hooks <evento>`; no hacen nada fuera de
+  un proyecto registrado y nunca bloquean (log en `logs\claude-hooks.log`):
+  - `SessionStart`: contexto breve (proyecto, propuestas pendientes, memorias desactualizadas, ledger).
+  - `Stop`: reindexado incremental en segundo plano, como máximo cada 20 s por proyecto; solo se
+    registra en el ledger si cambió algo o falló.
+  - `PreToolUse`/`PostToolUse`/`PostToolUseFailure` (Bash y PowerShell): para `git push`,
+    `dotnet ef database update`, `az`, `kubectl apply`, `terraform apply` y `ai-context.ps1
+    start|restore`, historial del ledger antes y registro después (`claude.command`), sin bloquear.
+- Aprobación de memorias desde el chat: el agente muestra la propuesta y pregunta "¿aceptas?";
+  con un "sí" llama a `memory_approve_tool` (tool del shim, no del servicio), Claude Code muestra
+  su diálogo de permiso (regla `ask`) y el shim firma en el host con `memory-approve.ps1
+  -Confirmed`. Requiere la clave sin contraseña (`memory -Keygen -Rotate -NoPassword`); con ella,
+  cualquier proceso del usuario puede firmar (riesgo aceptado, `docs/fase8-plan.md` 8.9).
+- Permisos: `allow` para `mcp__repo-context__*`; `ask` (confirmación) para `memory_approve_tool`, `docker
+  compose|run|exec|cp|rm|volume|kill` y `ai-context.ps1 start|restore|memory -Keygen`. Son un freno,
+  no una frontera: se pueden rodear con otro intérprete o un script.
+- Instrucciones para el modelo: `~/.claude/rules/ai-context-memoria-ledger.md`.
+- Reversión: copias en `~\ai-context-backups\fase8\<fecha>\` (`settings.json`, `.claude.json`, reglas).
 
 ## Próximos pasos
 

@@ -11,13 +11,20 @@
     .\memory-approve.ps1 -MemoryId mem_0123...
 .EXAMPLE
     .\memory-approve.ps1 -MemoryId mem_0123... -Version 2 -Reject
+
+    -Confirmed (Fase 8): lo usa memory_approve_tool del shim cuando el usuario ya confirmo en
+    el dialogo de permiso de Claude Code o Kiro. No muestra ni pregunta nada; exige que
+    -ExpectTitleB64 (titulo en base64 UTF-8) coincida con el titulo de la propuesta y
+    escribe el resultado como JSON en una sola linea.
 #>
 param(
     [Parameter(Mandatory = $true)][string]$MemoryId,
     [int]$Version = 0,
     [switch]$Reject,
     [string]$Container = "context-mcp",
-    [string]$KeyDir
+    [string]$KeyDir,
+    [switch]$Confirmed,
+    [string]$ExpectTitleB64
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "memory-common.ps1")
@@ -43,6 +50,12 @@ try {
 
     # Se muestra lo que se firma, decodificado del propio texto canonico.
     $c = [string]$p.canonical | ConvertFrom-Json
+    if ($Confirmed) {
+        if (-not $ExpectTitleB64) { throw "-Confirmed requiere -ExpectTitleB64." }
+        $expected = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($ExpectTitleB64))
+        if ($expected -cne [string]$c.title) { throw "El titulo confirmado no coincide con el de la propuesta. No se firma." }
+    }
+    else {
     Write-Host ""
     Write-Host "=== Propuesta de memoria ===" -ForegroundColor Cyan
     Write-Host "id:        $MemoryId  (version $($p.version))"
@@ -59,6 +72,7 @@ try {
     Write-Host ""
     $typed = Read-Host "Escriba el id de la memoria para $verb (vacio para cancelar)"
     if ($typed -ne $MemoryId) { Write-Host "Cancelado: no se firmo nada."; exit 2 }
+    }
 
     $now = Get-MemNowMs
     $payload = [ordered]@{
@@ -66,11 +80,14 @@ try {
         content_hash = $hash; nonce = (New-MemNonce); issued_at = $now; expires_at = $now + 15 * 60 * 1000
         key_id = $pub.key_id
     } | ConvertTo-Json -Compress
-    Write-Host "Windows pedira la contrasena de la clave de aprobacion."
+    if (-not $Confirmed) { Write-Host "Windows pedira la contrasena de la clave si esta protegida." }
     $sig = Invoke-MemSign $key $payload
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))
     $r = Invoke-MemCli $Container @("apply-decision", "--payload-b64", $b64, "--signature", $sig)
     if ($r.Code -ne 0 -or $r.Json.status -ne "ok") { throw "El servicio rechazo la decision: $($r.Raw)" }
-    Write-Host "[OK  ] memoria $MemoryId version $($r.Json.version): $($r.Json.state)" -ForegroundColor Green
+    if ($Confirmed) {
+        [Console]::Out.WriteLine((@{ status = "ok"; memory_id = $MemoryId; version = [int]$r.Json.version; state = [string]$r.Json.state } | ConvertTo-Json -Compress))
+    }
+    else { Write-Host "[OK  ] memoria $MemoryId version $($r.Json.version): $($r.Json.state)" -ForegroundColor Green }
 }
 finally { $key.Dispose() }

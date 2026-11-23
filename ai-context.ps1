@@ -22,7 +22,8 @@
       memory  Memory Engine de context: sin opciones lista las propuestas pendientes;
               -Show <id> [-Version n] muestra una; -Approve <id> o -Reject <id>
               [-Version n] la decide con su firma (Windows pide la contrasena de la
-              clave); -Keygen [-Rotate] crea o rota la clave de aprobacion;
+              clave); -Keygen [-Rotate] [-NoPassword] crea o rota la clave de aprobacion
+              (-NoPassword: sin contrasena, para aprobar desde Claude Code o Kiro);
               -Stale lista las aprobadas cuya evidencia cambio en el indice
 
     -Target context|pg|all (por defecto all). Orden de arranque: context, pg.
@@ -72,7 +73,8 @@ param(
     [int]$Version = 0,
     [switch]$Keygen,
     [switch]$Rotate,
-    [switch]$Stale
+    [switch]$Stale,
+    [switch]$NoPassword
 )
 
 $ErrorActionPreference = "Stop"
@@ -775,7 +777,7 @@ function Invoke-Memory {
     if (-not $a -or $a.State -ne "running") { throw "$($s.App) debe estar en ejecucion." }
     $scripts = Join-Path $s.Dir "scripts"
     if ($Keygen) {
-        & (Join-Path $scripts "memory-keygen.ps1") -Container $s.App -Rotate:$Rotate
+        & (Join-Path $scripts "memory-keygen.ps1") -Container $s.App -Rotate:$Rotate -NoPassword:$NoPassword
         return
     }
     if ($Approve -or $Reject) {

@@ -45,15 +45,19 @@ function Open-MemKey {
 
 function New-MemKey {
     # Windows abre un dialogo para elegir el nivel de seguridad (elegir Alto) y la contrasena.
-    param([string]$Name)
+    # -NoPassword (Fase 8): sin proteccion de UI; la confirmacion la da el dialogo de permiso
+    # del cliente (Claude Code o Kiro). Cualquier proceso del usuario puede firmar con ella.
+    param([string]$Name, [switch]$NoPassword)
     $p = New-Object System.Security.Cryptography.CngKeyCreationParameters
     $p.Provider = $script:MemKsp
     $p.ExportPolicy = [System.Security.Cryptography.CngExportPolicies]::None
     $p.KeyUsage = [System.Security.Cryptography.CngKeyUsages]::Signing
-    $p.UIPolicy = New-Object System.Security.Cryptography.CngUIPolicy(
-        [System.Security.Cryptography.CngUIProtectionLevels]::ForceHighProtection,
-        "AI Context - aprobacion de memorias", "Firma las aprobaciones de memorias de IA Context",
-        "Aprobacion de memorias", $null)
+    if (-not $NoPassword) {
+        $p.UIPolicy = New-Object System.Security.Cryptography.CngUIPolicy(
+            [System.Security.Cryptography.CngUIProtectionLevels]::ForceHighProtection,
+            "AI Context - aprobacion de memorias", "Firma las aprobaciones de memorias de IA Context",
+            "Aprobacion de memorias", $null)
+    }
     [System.Security.Cryptography.CngKey]::Create([System.Security.Cryptography.CngAlgorithm]::ECDsaP256, $Name, $p)
 }
 

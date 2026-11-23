@@ -12,9 +12,13 @@
 
     -Rotate: crea una clave nueva y la entrega firmada por la actual (se piden las dos
     contrasenas). Si el servicio la acepta, borra la clave anterior.
+
+    -NoPassword (Fase 8): la clave nueva no pide contrasena; las aprobaciones se confirman
+    en el dialogo de permiso de Claude Code o Kiro (memory_approve_tool del shim).
 #>
 param(
     [switch]$Rotate,
+    [switch]$NoPassword,
     [string]$Container = "context-mcp",
     [string]$KeyDir
 )
@@ -28,8 +32,9 @@ if ($Rotate -and -not $old) { throw "No hay una clave actual que rotar en $KeyDi
 if (-not $Rotate -and $old) { throw "Ya existe la clave $($cfg.key_name) (huella $($cfg.key_id)). Use -Rotate para cambiarla." }
 
 $name = "ai-context-memory-approver-" + (Get-Date -Format "yyyyMMddHHmmss")
-Write-Host "Creando la clave $name. Elija el nivel de seguridad ALTO y defina una contrasena."
-$new = New-MemKey $name
+if ($NoPassword) { Write-Host "Creando la clave $name SIN contrasena." }
+else { Write-Host "Creando la clave $name. Elija el nivel de seguridad ALTO y defina una contrasena." }
+$new = New-MemKey $name -NoPassword:$NoPassword
 try {
     $pub = Get-MemPublicKey $new
     if ($Rotate) {
