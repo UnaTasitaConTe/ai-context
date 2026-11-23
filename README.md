@@ -4,7 +4,7 @@
 > `pg-cache/`, con un único punto de entrada: `.\ai-context.ps1` (start, stop, status,
 > logs, doctor, backup, restore). Ver `docs/operacion.md` y `docs/hoja-de-ruta.md`. Las instrucciones de este
 > README que usan `docker-compose.yml` o los scripts de la raíz describen el stack
-> anterior, que se conserva solo para reversión.
+> anterior, ya retirado de la raíz (queda en el historial de git).
 
 Sistema de contexto técnico multi-repositorio. Descubre, registra, indexa y
 consulta los repositorios bajo la raíz central `C:\REPOSITORIOS`, almacenando

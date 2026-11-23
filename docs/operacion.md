@@ -22,10 +22,9 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
     └── .env  pg-mcp.env  valkey/users.acl         (locales, ignorados por git)
 ```
 
-Los archivos de la raíz (`docker-compose.yml`, `Dockerfile`, `repo_context/`,
-`pg_cache_mcp/`, `scripts/`, `tests/`, `eval/`, `pyproject.toml`, `uv.lock`,
-`projects.json`, `.env`, `pg-mcp.env`, `valkey/`) pertenecen al stack anterior.
-Se conservan solo para poder revertir y su retiro requiere autorización expresa.
+El stack anterior de la raíz se retiró por completo en la Fase 1 (pasos 1.9 y 1.9 final).
+Su código queda en el historial de git (commit anterior a `910f8b7`) y los archivos no
+versionados (`.env`, `pg-mcp.env`, `projects.json`) en `~\ai-context-backups\fase1\root-legacy`.
 
 ## Stacks
 
@@ -70,35 +69,20 @@ arrancar con AOF. No se debe restaurar copiando solo el archivo.
 
 ## Reversión al stack anterior
 
-Los datos de `context` no se movieron: el stack nuevo usa el mismo volumen.
+Los datos de `context` no se movieron: el stack nuevo usa el mismo volumen. El stack anterior
+ya no está en la raíz; revertir exige recuperar sus archivos del historial de git
+(`git show 910f8b7^:<ruta>`) y de `~\ai-context-backups\fase1\root-legacy`, y reconstruir
+su imagen. No es una operación inmediata.
 
-```powershell
-docker compose -f context\compose.yml down       # sin -v
-docker compose -f pg-cache\compose.yml down      # sin -v
-docker compose -p fvp-context -f docker-compose.yml up -d
-```
+## Configuración de Kiro
 
-## Configuración de Kiro (pendiente de aplicar por el usuario)
-
-`~\.kiro\settings\mcp.json` sigue apuntando a `C:\REPOSITORIOS\.ai-context` (raíz). Funciona,
-porque los puertos y tokens no cambiaron, pero usa el `.venv` del stack anterior. Para apuntar
-a los stacks nuevos, desde una terminal propia:
-
-```powershell
-$f = "$env:USERPROFILE\.kiro\settings\mcp.json"
-Copy-Item $f "$f.bak"
-$j = Get-Content $f -Raw | ConvertFrom-Json
-$j.mcpServers.'repo-context'.args[2]   = 'C:\REPOSITORIOS\.ai-context\context'
-$j.mcpServers.'postgres-cache'.args[2] = 'C:\REPOSITORIOS\.ai-context\pg-cache'
-[IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
-```
-
-Después reiniciar Kiro y ejecutar `.\ai-context.ps1 doctor`, que comprueba esas rutas.
+`~\.kiro\settings\mcp.json` apunta a `C:\REPOSITORIOS\.ai-context\context` y
+`C:\REPOSITORIOS\.ai-context\pg-cache` (aplicado por el usuario; `doctor` comprueba esas rutas).
+Copia del original: `~\ai-context-backups\fase1\mcp.json.20261119-142738`.
 Los nombres de servidor (`repo-context`, `postgres-cache`) no cambian.
 
 ## Pendientes conocidos
 
-- Terminar el retiro del runtime de la raíz (`pyproject.toml`, `repo_context/`, `.venv`, `.env`, etc.): ver `docs/hoja-de-ruta.md`, sección 3.
 - Dos namespaces en el Valkey de `context` sin proyecto registrado (21 frente a 19 proyectos).
 - Claves `pgmcp:v1:*` antiguas siguen en el volumen de `context` (no se tocaron).
 - El hook de reindexado automático documentado en el README no está instalado.

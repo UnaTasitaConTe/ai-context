@@ -26,15 +26,15 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | -------------------------------------------------------------------- | ------------------------------------- |
 | 0. Línea base (backup, git, tests, eval)                             | Hecha                                 |
 | 1. Separación en stacks `context` y `pg-cache` y script de operación | Hecha (1.1 a 1.8)                     |
-| 1.9 Retiro del stack anterior                                        | **Parcial**, ver sección 3            |
+| 1.9 Retiro del stack anterior                                        | Hecho (1.9 y 1.9b, 2026-11-23)        |
 | 1.10 Registro de los MCP en Claude Code                              | Hecho (alcance `user`), ver sección 4 |
 | 2 a 8                                                                | Sin iniciar                           |
 
 Estado operativo verificado:
 
 - 4 contenedores sanos: `context-valkey`, `context-mcp`, `pg-cache-valkey`, `pg-cache-mcp`.
-- `.\ai-context.ps1 doctor`: 0 FAIL. Warnings esperados: `mcp.json` de Kiro aún apunta a la raíz,
-  y 21 namespaces en Valkey frente a 19 proyectos.
+- `.\ai-context.ps1 doctor`: 0 FAIL. Warning esperado: 21 namespaces en Valkey frente a 19 proyectos.
+  Las rutas de Kiro ya apuntan a `context` y `pg-cache`.
 - Tests: 63 en `context` y 23 en `pg-cache`.
 - Calidad de búsqueda (línea base): principal MRR 0,628 y recall@5 0,72; holdout MRR 0,283 y
   recall@5 0,417. Cualquier cambio de ranking debe compararse con estos valores.
@@ -42,43 +42,18 @@ Estado operativo verificado:
 
 ## 3. Pendiente de cerrar antes de la Fase 2
 
-### 3.1 Aplicar el cambio de `mcp.json` de Kiro (lo hace el usuario)
+### 3.1 Cambio de `mcp.json` de Kiro: hecho
 
-Una regla de permisos de Kiro impide que el agente escriba en `~/.kiro/settings/`. El usuario
-debe ejecutarlo en su terminal (probado antes sobre una copia: JSON válido, sin BOM, 2 cambios):
-
-```powershell
-$f = "$env:USERPROFILE\.kiro\settings\mcp.json"
-Copy-Item $f "$f.bak"
-$j = Get-Content $f -Raw | ConvertFrom-Json
-$j.mcpServers.'repo-context'.args[2]   = 'C:\REPOSITORIOS\.ai-context\context'
-$j.mcpServers.'postgres-cache'.args[2] = 'C:\REPOSITORIOS\.ai-context\pg-cache'
-[IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
-```
-
-Luego reiniciar Kiro y ejecutar `.\ai-context.ps1 doctor`: debe mostrar `OK` en las rutas de Kiro.
+Aplicado por el usuario; `doctor` muestra `OK` en las rutas de Kiro.
 Copia del original: `~\ai-context-backups\fase1\mcp.json.20261119-142738`.
 
-### 3.2 Retiro del resto del stack anterior (1.9b), solo después de 3.1
+### 3.2 Retiro del resto del stack anterior (1.9b): hecho el 2026-11-23
 
-Ya se retiraron `docker-compose.yml`, `Dockerfile`, `.dockerignore`, los `.example`, `scripts/`,
-`tests/`, `eval/`, `valkey/` de la raíz y las 3 imágenes viejas. Siguen en la raíz porque el
-`mcp.json` de Kiro y 4 procesos shim aún los usan: `pyproject.toml`, `uv.lock`, `repo_context/`,
-`pg_cache_mcp/`, `.venv/`, `.env`, `pg-mcp.env`, `projects.json`.
-
-Cuando 3.1 esté aplicado, Kiro reiniciado y `doctor` en verde:
-
-```powershell
-cd C:\REPOSITORIOS\.ai-context
-$dst = "$env:USERPROFILE\ai-context-backups\fase1\root-legacy"
-Copy-Item .env, pg-mcp.env, projects.json $dst          # copia protegida de lo no versionado
-Remove-Item .venv -Recurse -Force
-git ls-files pyproject.toml uv.lock repo_context pg_cache_mcp | ForEach-Object { git rm -q -- $_ }
-Remove-Item .env, pg-mcp.env, projects.json
-git commit -m "semver:feature Retirar el runtime de la raiz (Fase 1, paso 1.9 final)"
-```
-
-Comprobar antes que ningún shim vivo use `C:\REPOSITORIOS\.ai-context\.venv`.
+Se comprobó antes que ningún shim vivo usaba `C:\REPOSITORIOS\.ai-context\.venv` (todos corren
+desde `context\.venv` y `pg-cache\.venv`). Se copiaron `.env`, `pg-mcp.env` y `projects.json` a
+`~\ai-context-backups\fase1\root-legacy` (SHA-256 verificado), se borraron `.venv/` y los
+`__pycache__` restantes y se retiraron de git `pyproject.toml`, `uv.lock`, `repo_context/` y
+`pg_cache_mcp/`. `doctor` después del retiro: 0 FAIL.
 
 ### 3.3 Otros pendientes menores
 
@@ -247,7 +222,7 @@ git log --oneline -n 8                 # dónde terminó el trabajo
 .\ai-context.ps1 status
 ```
 
-Después: aplicar 3.1, cerrar 3.2 y pedir autorización para la Fase 2. Documentación relacionada:
+Después: pedir autorización para la Fase 2 (3.1 y 3.2 ya están cerrados). Documentación relacionada:
 `docs/operacion.md` (comandos y reversión), `docs/fase0-baseline.md` (línea base) y `docs/rules.md`
 (PBI de arquitectura de referencia).
 
