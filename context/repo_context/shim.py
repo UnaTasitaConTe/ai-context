@@ -11,7 +11,8 @@ modelo BM25. Solo:
      inyectando `workspace=<cwd>` en cada llamada. Así un único servicio
      permanente puede atender cualquier repositorio.
   4. Excepción: `reindex_tool` se ejecuta localmente (el servicio en Docker no
-     monta los repositorios y no puede leer el código).
+     monta los repositorios y no puede leer el código). Cada ejecución se registra
+     en el Execution Ledger del servicio, sin bloquear el reindexado si falla.
 
 El proxy es dinámico: descubre las tools del servicio en el arranque, de modo
 que al añadir tools nuevas al servidor no hay que tocar el shim.
@@ -20,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import uuid
 from pathlib import Path
 
 import mcp.types as types
@@ -41,6 +44,52 @@ def _reindex_local(args: dict) -> dict:
     from . import mcp_server
     return mcp_server.reindex_tool(full=bool(args.get("full", False)),
                                    workspace=args.get("workspace"))
+
+
+log = logging.getLogger("repo_context.shim")
+_LEDGER_TIMEOUT_S = 10
+
+
+async def _ledger(upstream: ClientSession, tool: str, args: dict) -> dict:
+    res = await asyncio.wait_for(upstream.call_tool(tool, args), _LEDGER_TIMEOUT_S)
+    text = "".join(c.text for c in res.content if getattr(c, "type", "") == "text")
+    return json.loads(text)
+
+
+async def _ledger_begin(upstream: ClientSession, args: dict) -> dict | None:
+    """Registra el reindexado local en el Execution Ledger del servicio (historial;
+    el lock de Valkey sigue evitando reindexados simultáneos). Nunca bloquea: si el
+    ledger falla, devuelve None y el reindexado se hace igual."""
+    full = bool(args.get("full", False))
+    try:
+        r = await _ledger(upstream, "ledger_reserve_tool", {
+            "idempotency_key": f"reindex:{uuid.uuid4().hex}", "operation_type": "reindex",
+            "op_class": "safe", "request": {"full": full}, "lease_seconds": 3600,
+            "summary": "reindexado " + ("completo" if full else "incremental") + " desde el shim",
+            "client": "shim", "workspace": args["workspace"]})
+        if r.get("decision") != "reserved":
+            log.warning("ledger: reindexado sin registrar (%s)", r.get("status") or r.get("decision"))
+            return None
+        ids = {"attempt_id": r["attempt_id"], "fencing_token": r["fencing_token"],
+               "workspace": args["workspace"]}
+        await _ledger(upstream, "ledger_start_tool", ids)
+        return ids
+    except Exception as exc:  # noqa: BLE001 - el ledger nunca bloquea el reindexado
+        log.warning("ledger no disponible para el reindexado: %s", exc)
+        return None
+
+
+async def _ledger_end(upstream: ClientSession, ids: dict | None, result: dict | None,
+                      error: str | None = None) -> None:
+    if ids is None:
+        return
+    ok = error is None and isinstance(result, dict) and result.get("status") == "ok"
+    try:
+        await _ledger(upstream, "ledger_complete_tool", {
+            **ids, "outcome": "succeeded" if ok else "failed", "result": result,
+            "error": error or (None if ok else (result or {}).get("message") or (result or {}).get("status"))})
+    except Exception as exc:  # noqa: BLE001
+        log.warning("ledger: no se pudo cerrar el reindexado: %s", exc)
 
 
 async def _run() -> None:
@@ -68,7 +117,13 @@ async def _run() -> None:
                 if name == "reindex_tool":
                     # El servicio en Docker no monta los repos: el reindexado se
                     # hace aquí, en el host, que sí lee el código.
-                    result = await asyncio.to_thread(_reindex_local, args)
+                    ids = await _ledger_begin(upstream, args)
+                    try:
+                        result = await asyncio.to_thread(_reindex_local, args)
+                    except Exception as exc:
+                        await _ledger_end(upstream, ids, None, error=f"{type(exc).__name__}: {exc}")
+                        raise
+                    await _ledger_end(upstream, ids, result)
                     return [types.TextContent(type="text",
                                               text=json.dumps(result, ensure_ascii=False))]
                 result = await upstream.call_tool(name, args)

@@ -15,6 +15,10 @@
       backup  RDB de Valkey (y context.db de SQLite en context) en backups\<stack>-<fecha>\ con SHA-256
       restore restaura un backup (-From <carpeta>); -VerifyOnly solo verifica;
               la restauracion real exige -Force y hace antes un backup de seguridad
+      ledger  Execution Ledger de context: sin opciones lista las operaciones que
+              necesitan atencion; -State <estado> o -All para filtrar; -Operation <id>
+              muestra el detalle; -Operation <id> -Resolve succeeded|failed|abandoned
+              -Note "<texto>" las resuelve como persona (abandoned permite reintentar)
 
     -Target context|pg|all (por defecto all). Orden de arranque: context, pg.
     Orden de parada: pg, context.
@@ -32,7 +36,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("start", "stop", "status", "logs", "doctor", "backup", "restore")]
+    [ValidateSet("start", "stop", "status", "logs", "doctor", "backup", "restore", "ledger")]
     [string]$Command,
 
     [ValidateSet("context", "pg", "all")]
@@ -44,7 +48,17 @@ param(
     [string]$Service,
     [string]$From,
     [switch]$VerifyOnly,
-    [switch]$Force
+    [switch]$Force,
+
+    # ledger (Execution Ledger del stack context)
+    [ValidateSet("reserved", "running", "succeeded", "failed", "unknown", "abandoned")]
+    [string]$State,
+    [string]$Operation,
+    [ValidateSet("succeeded", "failed", "abandoned")]
+    [string]$Resolve,
+    [string]$Note,
+    [int]$Limit = 50,
+    [switch]$All
 )
 
 $ErrorActionPreference = "Stop"
@@ -568,6 +582,12 @@ function Invoke-Doctor {
                 $ver = @($j.migrations.applied | Sort-Object)[-1]
                 if ($null -eq $ver) { $ver = 0 }
                 Write-Result "OK" "SQLite: integrity ok, journal_mode $($j.journal_mode), esquema $ver, $([math]::Round($j.bytes / 1KB, 1)) KB"
+                $lg = Get-DockerOutput @("exec", $s.App, "/app/.venv/bin/python", "-m", "execution_ledger", "attention")
+                $lj = $null
+                try { $lj = ($lg.Lines -join "`n") | ConvertFrom-Json } catch { }
+                if ($lg.Code -ne 0 -or -not $lj) { Write-Result "FAIL" "ledger: no responde ($($lg.Lines -join ' '))" }
+                elseif ([int]$lj.attention -gt 0) { Write-Result "WARN" "ledger: $($lj.attention) operaciones necesitan atencion (.\ai-context.ps1 ledger)" }
+                else { Write-Result "OK" "ledger: ninguna operacion necesita atencion" }
             }
             elseif ($j -and $j.error) { Write-Result "FAIL" "SQLite: $($j.error)" }
             elseif ($j -and -not $j.exists) { Write-Result "FAIL" "SQLite: no existe $($j.path)" }
@@ -631,6 +651,64 @@ function Invoke-Doctor {
 }
 
 # --------------------------------------------------------------------------- #
+# ledger (Execution Ledger de context)
+# --------------------------------------------------------------------------- #
+function Format-LedgerTime {
+    param($Ms)
+    if ($null -eq $Ms) { return "" }
+    [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$Ms).LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")
+}
+
+function Invoke-Ledger {
+    $s = $Stacks["context"]
+    $a = Get-ContainerInfo $s.App
+    if (-not $a -or $a.State -ne "running") { throw "$($s.App) debe estar en ejecucion." }
+    if ($Resolve -and -not $Operation) { throw "-Resolve requiere -Operation <id>." }
+    if ($Resolve -and -not $Note) { throw "-Resolve requiere -Note con la evidencia o el motivo." }
+    $cli = @("exec", $s.App, "/app/.venv/bin/python", "-m", "execution_ledger")
+    if ($Resolve) { $cli += @("resolve", $Operation, "--as", $Resolve, "--note", $Note) }
+    elseif ($Operation) { $cli += @("show", $Operation) }
+    else {
+        $cli += @("list", "--limit", "$Limit")
+        if ($State) { $cli += @("--state", $State) }
+        if ($All) { $cli += "--all" }
+    }
+    $r = Get-DockerOutput $cli
+    $j = $null
+    $parsed = $false
+    # Una lista vacia ([]) es una respuesta valida: no se usa -not $j.
+    try { $j = ($r.Lines -join "`n") | ConvertFrom-Json; $parsed = $true } catch { }
+    if ($r.Code -ne 0 -or -not $parsed) {
+        $msg = if ($j -and $j.message) { "$($j.code): $($j.message)" } else { $r.Lines -join " " }
+        Write-Result "FAIL" "ledger: $msg"
+        exit 1
+    }
+    if ($Resolve) { Write-Result "OK" "operacion $($j.operation_id) resuelta como $($j.state) (actor=human)"; return }
+    if ($Operation) {
+        Write-Host ("{0}  {1}  clase={2}  estado={3}  scope={4}" -f $j.id, $j.operation_type, $j.op_class, $j.state, $j.scope)
+        Write-Host ("clave={0}  cliente={1}  resumen={2}" -f $j.idempotency_key, $j.client, $j.summary)
+        if ($j.result) { Write-Host "resultado: $($j.result)" }
+        $j.attempts | Select-Object attempt_no, fencing_token, state, holder,
+            @{ n = "lease_hasta"; e = { Format-LedgerTime $_.lease_expires_at } },
+            @{ n = "fin"; e = { Format-LedgerTime $_.ended_at } }, error |
+            Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+        $j.events | Select-Object @{ n = "fecha"; e = { Format-LedgerTime $_.at } }, type, from_state, to_state, actor,
+            @{ n = "detalle"; e = { if ($_.detail) { $_.detail | ConvertTo-Json -Compress } } } |
+            Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
+        return
+    }
+    $rows = @($j)
+    if ($rows.Count -eq 0) {
+        $what = if ($State) { "en estado $State" } elseif ($All) { "registradas" } else { "que necesiten atencion" }
+        Write-Result "OK" "no hay operaciones $what"
+        return
+    }
+    $rows | Select-Object id, scope, operation_type, op_class, state, client,
+        @{ n = "actualizada"; e = { Format-LedgerTime $_.updated_at } }, summary |
+        Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
+}
+
+# --------------------------------------------------------------------------- #
 # Despacho
 # --------------------------------------------------------------------------- #
 switch ($Command) {
@@ -644,4 +722,5 @@ switch ($Command) {
         if ($Target -eq "all") { throw "restore requiere -Target context o pg." }
         Restore-Stack (@(Get-Selected)[0])
     }
+    "ledger" { Invoke-Ledger }
 }

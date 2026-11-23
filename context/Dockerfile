@@ -11,6 +11,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY repo_context ./repo_context
 COPY shared ./shared
+COPY execution_ledger ./execution_ledger
 COPY migrations ./migrations
 RUN uv sync --frozen --no-dev
 

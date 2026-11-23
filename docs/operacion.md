@@ -1,6 +1,6 @@
 # Operación de IA Context
 
-Estado tras la Fase 2 (2026-11-23: persistencia SQLite en `context`). Para el diseño y las decisiones de
+Estado tras la Fase 3 (2026-11-23: persistencia SQLite y Execution Ledger en `context`). Para el diseño y las decisiones de
 arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase0-baseline.md`.
 
 ## Estructura
@@ -10,7 +10,8 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 ├── ai-context.ps1          Único punto de entrada operativo
 ├── context/                Stack context: repo-context (MCP) + su Valkey
 │   ├── repo_context/       Código (el nombre del paquete no cambia: lo usa Kiro)
-│   ├── shared/             Persistencia SQLite (conexión, migraciones, backup; Fase 2)
+│   ├── shared/             Persistencia SQLite (Fase 2) y redacción de secretos (Fase 3)
+│   ├── execution_ledger/   Execution Ledger (Fase 3)
 │   ├── migrations/         Migraciones SQLite NNNN_<nombre>.sql
 │   ├── Dockerfile  compose.yml  pyproject.toml  uv.lock
 │   ├── scripts/            index-*, register-project, discover-projects, valkey-acl
@@ -53,6 +54,8 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 .\ai-context.ps1 doctor  [-Target ...]
 .\ai-context.ps1 backup  [-Target ...]
 .\ai-context.ps1 restore -Target context|pg -From .\backups\<carpeta> [-VerifyOnly] [-Force]
+.\ai-context.ps1 ledger  [-State <estado>] [-All] [-Limit 50]
+.\ai-context.ps1 ledger  -Operation <id> [-Resolve succeeded|failed|abandoned -Note "<texto>"]
 ```
 
 - `start` se niega si un contenedor con el mismo nombre pertenece a otro proyecto Compose.
@@ -65,7 +68,23 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
   y aplica las migraciones pendientes; si fallan, no arranca y `doctor` da FAIL.
 - `doctor` comprueba en `context` el montaje del volumen, la escritura del UID 10001,
   `integrity_check`, `journal_mode=wal` y que no haya migraciones pendientes, alteradas ni
-  desconocidas (`python -m shared check`).
+  desconocidas (`python -m shared check`), y da WARN si el Execution Ledger tiene operaciones
+  que necesitan atención (`unknown`, o `failed` de clase `non_idempotent`).
+
+### Execution Ledger (Fase 3)
+
+Historial e idempotencia de operaciones de los agentes, en `context.db` (diseño en
+`docs/fase3-plan.md`). Las tools `ledger_reserve_tool`, `ledger_start_tool`,
+`ledger_heartbeat_tool`, `ledger_complete_tool`, `ledger_resolve_tool`, `ledger_get_tool` y
+`ledger_history_tool` las publica `context-mcp`, y el shim las reexpone. Cada `reindex_tool` del
+shim queda registrado como `operation_type=reindex`.
+
+- `ledger` sin opciones lista lo que necesita atención; `-State` o `-All` amplían la lista.
+- `-Operation <id>` muestra intentos y eventos.
+- `-Operation <id> -Resolve <estado> -Note "<texto>"` es la resolución humana (`actor=human`).
+  `abandoned` permite un nuevo intento. Queda registrada, pero no es infalsificable: quien tenga
+  acceso a Docker puede ejecutarla (la aprobación firmada es de la Fase 4).
+- El historial es solo anexar: los eventos no se pueden modificar ni borrar.
 
 ### Restauración
 
