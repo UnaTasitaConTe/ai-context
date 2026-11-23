@@ -154,12 +154,24 @@ su imagen. No es una operación inmediata.
 Copia del original: `~\ai-context-backups\fase1\mcp.json.20261119-142738`.
 Los nombres de servidor (`repo-context`, `postgres-cache`) no cambian.
 
+Integración de la Fase 7 (detalle en `docs/fase7-plan.md`; copias en `~\ai-context-backups\fase7\`):
+
+- `repo-context` lleva `REPO_CONTEXT_CLIENT=kiro`: ledger y propuestas registran `client=kiro`.
+- `~\.kiro\hooks\ai-context.json` (copia versionada en `context\kiro\`): solo `Stop`, que reindexa
+  en segundo plano con `claude_hooks stop --client kiro`.
+- `~\.kiro\steering\ai-context-memoria-ledger.md` (copia versionada en `context\kiro\`): mismas reglas
+  de memorias y ledger que en Claude Code.
+- `memory_approve_tool`: Kiro pide permiso antes de ejecutarla (sin `autoApprove`). Si el usuario
+  responde "trust", deja de preguntar en esa sesión.
+- Limitaciones de Kiro 3.5: `AgentSpawn` no se dispara desde `~\.kiro\hooks` (sin contexto al iniciar)
+  y los hooks de tools no ven su shell (sin registro de comandos en el ledger).
+
 ## Pendientes conocidos
 
 - Dos namespaces en el Valkey de `context` sin proyecto registrado (21 frente a 19 proyectos).
 - Claves `pgmcp:v1:*` antiguas siguen en el volumen de `context` (no se tocaron).
-- El hook de reindexado automático de Kiro documentado en el README no está instalado (Fase 7);
-  en Claude Code sí (Fase 8).
+- El hook de reindexado documentado en el README (`repo-context-reindex-stop.json`) se sustituyó
+  por `~\.kiro\hooks\ai-context.json` (Fase 7); en Claude Code, por el hook `Stop` (Fase 8).
 - `registry.normalize` no resuelve `..` en rutas de Windows (no explotable hoy).
 
 ## Claude Code

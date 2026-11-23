@@ -1,0 +1,14 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "ai-context-reindex-stop",
+      "description": "IA Context: reindexa en segundo plano el proyecto registrado al terminar el turno (Fase 7)",
+      "trigger": "Stop",
+      "action": {
+        "type": "command",
+        "command": "\"C:\\REPOSITORIOS\\.ai-context\\context\\.venv\\Scripts\\python.exe\" -m repo_context.claude_hooks stop --client kiro"
+      }
+    }
+  ]
+}

@@ -1,7 +1,11 @@
-"""Hooks de Claude Code para IA Context (Fase 8).
+"""Hooks de Claude Code (Fase 8) y de Kiro (Fase 7) para IA Context.
 
-Uso (desde ~/.claude/settings.json):
+Uso:
     <venv>/python.exe -m repo_context.claude_hooks session-start | stop | pre-tool | post-tool
+    <venv>/python.exe -m repo_context.claude_hooks stop --client kiro      (~/.kiro/hooks)
+
+En Kiro 3.5 solo se usa `stop`: `AgentSpawn` no se dispara con hooks globales y el matcher
+`*` no cubre su tool de shell (docs/fase7-plan.md).
 
 Reglas (docs/fase8-plan.md):
 - No hacen nada si el `cwd` del hook no está dentro de un proyecto registrado y habilitado.
@@ -184,7 +188,8 @@ def stop(data: dict, project: dict, spawn=None, now=None) -> dict:
     except (OSError, ValueError):
         pass
     mark.write_text(str(now))
-    args = [sys.executable, "-m", "repo_context.claude_hooks", "reindex-worker", project["root"]]
+    args = [sys.executable, "-m", "repo_context.claude_hooks", "reindex-worker", project["root"],
+            "--client", CLIENT]
     (spawn or _spawn_detached)(args)
     return {}
 
@@ -227,7 +232,7 @@ def _record_reindex(root: str, result: dict | None, error: str | None) -> None:
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 ids = await _ledger_begin(session, {"workspace": root}, client=CLIENT,
-                                          origin="el hook Stop de Claude Code")
+                                          origin=f"el hook Stop de {_CLIENT_NAMES.get(CLIENT, CLIENT)}")
                 await _ledger_end(session, ids, result, error=error)
 
     try:
@@ -285,8 +290,23 @@ def post_tool(data: dict, project: dict, failed: bool = False, call=call_service
     return {}
 
 
+_CLIENT_NAMES = {"claude": "Claude Code", "kiro": "Kiro"}
+
+
+def _take_client(argv: list[str]) -> list[str]:
+    """Quita `--client <nombre>` de los argumentos y fija CLIENT (por defecto 'claude')."""
+    global CLIENT
+    if "--client" in argv:
+        i = argv.index("--client")
+        if i + 1 < len(argv) and argv[i + 1] in _CLIENT_NAMES:
+            CLIENT = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    return argv
+
+
 def main(argv: list[str]) -> int:
     _setup_log()
+    argv = _take_client(list(argv))
     event = argv[0] if argv else ""
     try:
         if event == "reindex-worker":

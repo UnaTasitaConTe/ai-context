@@ -109,7 +109,14 @@ def test_stop_lanza_desacoplado_con_limite(monkeypatch, tmp_path):
     ch.stop({}, PROJECT, spawn=spawned.append, now=1010.0)
     ch.stop({}, PROJECT, spawn=spawned.append, now=1025.0)
     assert len(spawned) == 2
-    assert spawned[0][-2:] == ["reindex-worker", ROOT]
+    assert spawned[0][-4:] == ["reindex-worker", ROOT, "--client", "claude"]
+
+
+def test_client_kiro(monkeypatch):
+    monkeypatch.setattr(ch, "CLIENT", "claude")
+    assert ch._take_client(["stop", "--client", "kiro"]) == ["stop"] and ch.CLIENT == "kiro"
+    assert ch._take_client(["reindex-worker", ROOT, "--client", "otro"]) == ["reindex-worker", ROOT]
+    assert ch.CLIENT == "kiro"
 
 
 @pytest.mark.parametrize("resultado,error,registra", [
