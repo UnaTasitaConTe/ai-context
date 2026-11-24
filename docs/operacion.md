@@ -253,10 +253,10 @@ Integración de la Fase 7 (detalle en `docs/fase7-plan.md`; copias en `~\ai-cont
 - Reglas globales de enrutado y método (2026-11-24; copias previas en `~\ai-context-backups\fase10\`):
   `context-memory` envía las búsquedas de código a `repo-context` y las de base de datos a
   `postgres-cache` (si no hay información, búsqueda normal y luego guardar lo comprobado con
-  `reindex_tool`, `pg_index_schema` y `memory_propose_tool`); `investigacion-minima` fija la política de
-  investigación y pruebas proporcionales; `respuestas-concisas` fija el formato breve de las respuestas
-  (Problema, Causa, Solución, Validación); `optimizacion-tokens` fija el uso mínimo de contexto,
-  herramientas y pruebas. Existen en `~\.kiro\steering\` y `~\.claude\rules\`.
+  `reindex_tool`, `pg_index_schema` y `memory_propose_tool`); `politica-trabajo` reúne la investigación
+  mínima, el uso mínimo de contexto y pruebas, y el formato breve de las respuestas (Problema, Causa,
+  Solución, Validación). Existen en `~\.kiro\steering\` y `~\.claude\rules\`. `idioma-espanol` fija el
+  español para la comunicación y la documentación (el código conserva sus convenciones).
 - `memory_approve_tool`: Kiro pide permiso antes de ejecutarla (sin `autoApprove`). Si el usuario
   responde "trust", deja de preguntar en esa sesión.
 - Limitaciones de Kiro 3.5: `AgentSpawn` no se dispara desde `~\.kiro\hooks` (sin contexto al iniciar)

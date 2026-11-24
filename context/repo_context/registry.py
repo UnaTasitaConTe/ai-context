@@ -120,6 +120,10 @@ def validate_path(path, root: Path | None = None) -> Path:
     normalizada o lanza ValueError con un mensaje claro."""
     root = normalize(root or REPOSITORY_ROOT)
     candidate = normalize(path)
+    if os.name == "nt":
+        # En el host Windows, PureWindowsPath no tiene exists()/iterdir(): se usa una ruta real
+        # (misma cadena, sin resolver contra el filesystem).
+        candidate = Path(str(candidate))
     if not candidate.exists():
         raise ValueError(f"La ruta no existe: {candidate}")
     if not candidate.is_dir():

@@ -46,13 +46,15 @@ Estado operativo verificado (2026-11-24):
   proyectos y, durante 24 h, el aviso de aprobaciones o revocaciones recientes. Comprueba también
   SQLite (esquema 5), ledger, memorias (clave, auditoría, firmas), invalidación, grafos, ACL del grafo y
   la referencia del despliegue (`baseline`).
-- Pruebas: 286 en `context` y 24 en `pg-cache`; `eval` del grafo 75 casos (25/25 por tipo).
+- Pruebas: 287 en `context` (incluye la foto de las 20 tools, `tests\unit\tools_snapshot.json`) y 24 en
+  `pg-cache`; `eval` del grafo 75 casos (25/25 por tipo).
 - `repo-context` publica 20 tools (búsqueda, ledger, memorias, grafo y estado) más `memory_approve_tool`
   del shim.
 - Datos: `context-valkey` unas 128.800 claves (incluida la proyección del grafo); `context.db` 34 MB
   (grafo de `makers-module-mffvp-backend`); `pg-cache-valkey` 331 claves.
-- Calidad de búsqueda (línea base de la Fase 0): principal MRR 0,628 y recall@5 0,72; holdout MRR
-  0,283 y recall@5 0,417. Ver el pendiente 3.2 antes de comparar.
+- Calidad de búsqueda (medida el 2026-11-24 tras la Fase 10; línea base de la Fase 0 entre paréntesis):
+  principal MRR 0,608 (0,628), recall@1 0,52, recall@5 0,72 (0,72), recall@10 0,80; holdout MRR 0,283
+  (0,283), recall@5 0,417 (0,417). La variación del principal viene del reindexado del 2026-11-23.
 - Clientes: Claude Code (hooks, permisos, reglas en `~/.claude/rules`, skill `azure-tasks-estimation`)
   y Kiro (hook `Stop`, steering en `~/.kiro/steering`), con `client=claude`/`kiro`. El formateador de
   los hooks vive en `tools\formatear\` (no formatea `.md`, `.json` ni `.yml`).
@@ -72,9 +74,9 @@ la raíz (Fase 1) y el hook de reindexado del README (sustituido en las Fases 7 
 - **Reconexión del shim** ante un reinicio real de `context-mcp`: probada solo con sesiones simuladas
   (la prueba real se canceló por su duración). Se confirma si una sesión abierta sigue funcionando tras
   el próximo despliegue.
-- **Línea base de búsqueda.** El 2026-11-23 se reindexó `makers-module-mffvp-backend` con 249 archivos
-  cambiados y 3 borrados: el `eval` ya no es comparable exacto con la línea base. Conviene medir una
-  línea base nueva (`eval/`) antes del próximo cambio de ranking.
+- **Línea base de búsqueda.** Medida de nuevo el 2026-11-24 (ver sección 2): el principal bajó de MRR 0,628
+  a 0,608 tras el reindexado del 2026-11-23 (249 archivos cambiados y 3 borrados). Antes del próximo
+  cambio de ranking, repetir la medición y comparar con estos valores.
 - **Formateo desde Kiro** en una sesión real (que su tool de escritura envíe la ruta en `path`): probado
   solo con un evento simulado.
 - **Detección de cambios del despliegue** (`baseline`): comprobado que coincide tras generarla; no

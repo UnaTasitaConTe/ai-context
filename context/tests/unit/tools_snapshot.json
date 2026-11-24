@@ -1,0 +1,22 @@
+{
+  "search_context_tool": {"properties": ["exclude_tests", "kind", "max_chars", "max_results", "path_glob", "query", "workspace"], "required": ["query"]},
+  "get_outline_tool": {"properties": ["include_docs", "layout", "max_symbols", "offset", "path_glob", "signatures", "workspace"], "required": []},
+  "get_file_context_tool": {"properties": ["max_chars", "path", "workspace"], "required": ["path"]},
+  "get_repo_overview": {"properties": ["include_metrics", "workspace"], "required": []},
+  "reindex_tool": {"properties": ["full", "workspace"], "required": []},
+  "ledger_reserve_tool": {"properties": ["client", "idempotency_key", "lease_seconds", "op_class", "operation_type", "request", "summary", "workspace"], "required": ["idempotency_key", "op_class", "operation_type"]},
+  "ledger_start_tool": {"properties": ["attempt_id", "fencing_token", "lease_seconds", "workspace"], "required": ["attempt_id", "fencing_token"]},
+  "ledger_heartbeat_tool": {"properties": ["attempt_id", "fencing_token", "lease_seconds", "workspace"], "required": ["attempt_id", "fencing_token"]},
+  "ledger_complete_tool": {"properties": ["attempt_id", "error", "fencing_token", "outcome", "result", "workspace"], "required": ["attempt_id", "fencing_token", "outcome"]},
+  "ledger_resolve_tool": {"properties": ["evidence", "operation_id", "outcome", "workspace"], "required": ["evidence", "operation_id", "outcome"]},
+  "ledger_get_tool": {"properties": ["idempotency_key", "operation_id", "workspace"], "required": []},
+  "ledger_history_tool": {"properties": ["limit", "offset", "operation_type", "state", "workspace"], "required": []},
+  "graph_impact_tool": {"properties": ["depth", "edge_types", "include_low", "limit", "target", "workspace"], "required": ["target"]},
+  "graph_neighbors_tool": {"properties": ["direction", "edge_types", "include_low", "limit", "target", "workspace"], "required": ["target"]},
+  "graph_status_tool": {"properties": ["build", "workspace"], "required": []},
+  "ai_context_status_tool": {"properties": ["workspace"], "required": []},
+  "memory_propose_tool": {"properties": ["body", "client", "evidence", "global_scope", "kind", "memory_id", "tags", "title", "workspace"], "required": ["body", "kind", "title"]},
+  "memory_search_tool": {"properties": ["include_stale", "limit", "query", "workspace"], "required": ["query"]},
+  "memory_get_tool": {"properties": ["memory_id", "workspace"], "required": ["memory_id"]},
+  "memory_proposals_tool": {"properties": ["limit", "state", "workspace"], "required": []}
+}

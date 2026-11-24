@@ -129,4 +129,7 @@ expansión de `${VAR}` en `headers` no se verificó.
 
 - Probar la reconexión del shim con un reinicio real de `context-mcp` (sigue abierta desde la Fase 8).
 - Decidir sobre la imagen `docker.gitea.com/gitea:28.4.0` (262 MB, sin contenedor).
-- Foto de las tools antes y después de cada cambio de superficie: guardarla en el repo.
+- Foto de las tools: guardada en `context\tests\unit\tools_snapshot.json` con su prueba
+  (`test_tools_snapshot.py`); es del estado actual, no comparable con el anterior a la Fase 10.
+- `.ai-context` quedó registrado e indexado (163 archivos). Al registrarlo apareció un fallo previo en
+  `registry.validate_path` (`PureWindowsPath` sin `exists()` en el host Windows), corregido.
