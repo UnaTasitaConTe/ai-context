@@ -1,7 +1,7 @@
 # Hoja de ruta de IA Context
 
-Documento de traspaso para retomar el trabajo. Estado al 2026-11-19, último commit de
-código: ver `git log` (la última entrada indica la fase). Léelo completo antes de continuar.
+Documento de traspaso para retomar el trabajo. Estado al 2026-11-24: las fases 0 a 8 están
+cerradas; lo que queda está en la sección 3. Último commit: ver `git log`.
 
 ## 1. Objetivo
 
@@ -36,42 +36,70 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | 7. Integración con Kiro                                              | Hecha (2026-11-23), ver `fase7-plan.md` |
 | 8. Integración con Claude Code                                       | Hecha (2026-11-23), ver `fase8-plan.md` |
 
-Estado operativo verificado:
+Estado operativo verificado (2026-11-24):
 
 - 4 contenedores sanos: `context-valkey`, `context-mcp`, `pg-cache-valkey`, `pg-cache-mcp`.
-- `.\ai-context.ps1 doctor`: 0 FAIL. Warning esperado: 21 namespaces en Valkey frente a 19 proyectos.
-  Las rutas de Kiro ya apuntan a `context` y `pg-cache`.
-- Tests: 63 en `context` y 23 en `pg-cache`.
-- Calidad de búsqueda (línea base): principal MRR 0,628 y recall@5 0,72; holdout MRR 0,283 y
-  recall@5 0,417. Cualquier cambio de ranking debe compararse con estos valores.
-- Datos: `context-valkey` 122.762 claves; `pg-cache-valkey` 331 (105 tablas y 221 fragmentos).
+- `.\ai-context.ps1 doctor`: 0 FAIL. Único warning esperado: 21 namespaces en Valkey frente a 19
+  proyectos. Comprueba también SQLite (esquema 4), ledger, memorias (clave, auditoría, firmas),
+  invalidación y la ACL del grafo.
+- Pruebas: 270 en `context` y 23 en `pg-cache`.
+- `repo-context` publica 19 tools (búsqueda, ledger, memorias, grafo) más `memory_approve_tool` del shim.
+- Datos: `context-valkey` unas 128.800 claves (incluida la proyección del grafo); `context.db` 34 MB
+  (grafo de `makers-module-mffvp-backend`); `pg-cache-valkey` 331 claves.
+- Calidad de búsqueda (línea base de la Fase 0): principal MRR 0,628 y recall@5 0,72; holdout MRR
+  0,283 y recall@5 0,417. Ver el pendiente 3.2 antes de comparar.
+- Clientes: Claude Code (hooks, permisos, reglas en `~/.claude/rules`, skill `azure-tasks-estimation`)
+  y Kiro (hook `Stop`, steering en `~/.kiro/steering`), con `client=claude`/`kiro`. El formateador de
+  los hooks vive en `tools\formatear\` (no formatea `.md`, `.json` ni `.yml`).
 
-## 3. Pendiente de cerrar antes de la Fase 2
+## 3. Pendientes
 
-### 3.1 Cambio de `mcp.json` de Kiro: hecho
+Hechos de fases anteriores que ya no aplican: el cambio de `mcp.json` de Kiro y el retiro del stack de
+la raíz (Fase 1) y el hook de reindexado del README (sustituido en las Fases 7 y 8).
 
-Aplicado por el usuario; `doctor` muestra `OK` en las rutas de Kiro.
-Copia del original: `~\ai-context-backups\fase1\mcp.json.20261119-142738`.
+### 3.1 Acción del usuario
 
-### 3.2 Retiro del resto del stack anterior (1.9b): hecho el 2026-11-23
+- **Rotar `KIRO_API_KEY`.** El sondeo de la Fase 7 la registró y quedó en el historial de una sesión de
+  Claude Code (`docs/fase7-plan.md`, incidente). El log ya se borró.
 
-Se comprobó antes que ningún shim vivo usaba `C:\REPOSITORIOS\.ai-context\.venv` (todos corren
-desde `context\.venv` y `pg-cache\.venv`). Se copiaron `.env`, `pg-mcp.env` y `projects.json` a
-`~\ai-context-backups\fase1\root-legacy` (SHA-256 verificado), se borraron `.venv/` y los
-`__pycache__` restantes y se retiraron de git `pyproject.toml`, `uv.lock`, `repo_context/` y
-`pg_cache_mcp/`. `doctor` después del retiro: 0 FAIL.
+### 3.2 Verificaciones abiertas
 
-### 3.3 Otros pendientes menores
+- **Reconexión del shim** ante un reinicio real de `context-mcp`: probada solo con sesiones simuladas
+  (la prueba real se canceló por su duración). Se confirma si una sesión abierta sigue funcionando tras
+  el próximo despliegue.
+- **Línea base de búsqueda.** El 2026-11-23 se reindexó `makers-module-mffvp-backend` con 249 archivos
+  cambiados y 3 borrados: el `eval` ya no es comparable exacto con la línea base. Conviene medir una
+  línea base nueva (`eval/`) antes del próximo cambio de ranking.
+- **Formateo desde Kiro** en una sesión real (que su tool de escritura envíe la ruta en `path`): probado
+  solo con un evento simulado.
 
-- Dos namespaces en `context-valkey` sin proyecto registrado, y claves `pgmcp:v1:*` antiguas en
-  el mismo volumen. Limpiar solo con autorización.
+### 3.3 Limitaciones conocidas (aceptadas o por decidir)
+
+| Área         | Limitación                                                                              | Referencia        |
+| ------------ | --------------------------------------------------------------------------------------- | ----------------- |
+| Seguridad    | Quien tenga acceso a Docker puede alterar el despliegue; las reglas `ask` son un freno, no una frontera | Fase 4 D3, Fase 8 D1 |
+| Seguridad    | La clave de aprobación no tiene contraseña (aprobación desde el chat): cualquier proceso del usuario puede firmar. No se puede respaldar; si se borra, hay que crear otra y reinicializar la fijada | Fase 8, 8.9 |
+| Seguridad    | En Kiro, responder "trust" al permiso de `memory_approve_tool` deja de pedirlo en esa sesión | Fase 7 |
+| Memorias     | No hay revocación ni retirada: las aprobadas (incluidas las de aceptación) solo se sustituyen con una versión nueva | Fase 4 |
+| Ledger       | Sin política de retención de `event`; quedan operaciones de aceptación y un `reindex` simulado de la Fase 3 | Fase 3 |
+| Invalidación | Granularidad de archivo completo; el índice es la referencia (un cambio no cuenta hasta reindexar); el barrido de 30 s no registra cambios deshechos entre barridos | Fase 5 |
+| Grafo        | Aproximado (regex): 15,7 % de `uses` con confianza `low`; líneas aproximadas; solo C#, TypeScript y GraphQL; se reconstruye en la siguiente consulta, sin hilo de fondo | Fase 6 |
+| Grafo        | Crece por proyecto consultado (34 MB en SQLite y unas 5.500 claves en Valkey para uno de 5.000 archivos) y no se limpian los grafos de proyectos que se desregistran | Fase 6 |
+| Kiro         | Sin contexto al iniciar (`AgentSpawn` no se dispara) ni registro de comandos en el ledger (sus hooks no ven la shell) | Fase 7 |
+| Claude Code  | Latencia de hooks: `SessionStart` unos 4,4 s por sesión; `PreToolUse` unos 3,6 s en los comandos con efectos | Fase 8 |
+
+### 3.4 Mantenimiento menor (requiere autorización)
+
+- `backups\` acumula 21 carpetas y 2,07 GB de las pruebas y despliegues del 2026-11-23: definir una
+  política de retención y limpiar.
+- Dos namespaces en `context-valkey` sin proyecto registrado y claves `pgmcp:v1:*` antiguas en el mismo
+  volumen.
 - Volumen anónimo `c5900cf9...` de origen desconocido: no tocar.
-- Caché de build de Docker (~700 MB recuperables) y `.cache/` de la raíz (modelo fastembed del uso
-  en host): opcional.
-- El hook de reindexado automático documentado en el README no está instalado (Fase 7).
+- Caché de build de Docker y `.cache/` de la raíz (modelo fastembed del uso en host): opcional.
 - `registry.normalize` no resuelve `..` en rutas de Windows: no es explotable hoy, pero conviene
   endurecerlo y cubrirlo con un test.
-- El holdout de calidad es bajo (MRR 0,283): oportunidad de mejora del ranking, separada de lo anterior.
+- El holdout de búsqueda es bajo (MRR 0,283): oportunidad de mejora del ranking.
+- `logs\claude-hooks.log` contiene líneas `ERROR` de pruebas manuales del 2026-11-23 (no son fallos).
 
 ## 4. Claude Code
 
@@ -92,15 +120,16 @@ claude mcp add postgres-cache --scope user -e PYTHONUNBUFFERED=1 -- uv run --pro
 - `postgres-cache` requiere `database` (`fvp` o `reports`) porque hay dos bases.
 - Nombres de herramienta en Claude Code: `mcp__repo-context__<herramienta>` y
   `mcp__postgres-cache__<herramienta>` (útil para reglas de permisos).
-- **No verificado:** una llamada real desde el modelo. El usuario decidió no hacer esa prueba.
-  La conexión sí se comprobó con `claude mcp get` y con el handshake stdio.
+- Verificado en uso real (Fase 8): sesiones nuevas de Claude Code usan las tools, el contexto de
+  inicio y la aprobación desde el chat.
 - Claude Desktop no está instalado. Los conectores de claude.ai son remotos: los servicios locales
   escuchan solo en loopback y no son alcanzables desde ahí. No se configuró nada de eso.
 
-## 5. Plan de fases pendientes
+## 5. Plan original de las fases (histórico)
 
-Cada fase requiere autorización expresa, se entrega con plan, pruebas y criterios de aceptación, y
-no toca producción sin avisar. Estimaciones de orden de magnitud (días de trabajo).
+Plan del 2026-11-19, conservado como referencia: todas las fases están hechas y lo implementado,
+con sus cambios respecto a este plan, está en `docs/faseN-plan.md`. Cada fase requirió autorización
+expresa, plan, pruebas y criterios de aceptación.
 
 ### Fase 2. Persistencia y base compartida (4 a 6 días)
 
@@ -207,11 +236,16 @@ nonce, expiración}`. El servicio solo guarda la clave pública (montada de solo
 - Modificar solo las líneas necesarias, sin espacios finales; 4 espacios en Python, C# y SQL.
 - Git: `semver:feature` o `semver:fix` en el commit; nunca `git add .`, `-A` ni carpetas; agregar por
   ruta explícita; no rebase, merge ni reset sin autorización. Rama `main`, sin remoto.
-- No ejecutar pruebas que el usuario no pidió (rechazó una llamada de prueba a Claude).
-- **El hook `limpiar-formato` (Prettier) reformatea archivos tras `fs_write` y `str_replace`.** Reformateó
-  el README completo. Para editar archivos existentes sin efectos colaterales, usar PowerShell.
-- **Una regla de Kiro impide escribir en `~/.kiro/settings/`** con las herramientas de archivo. No
-  esquivarla: dar el comando al usuario.
+- No ejecutar pruebas que el usuario no pidió; preferir pruebas rápidas y proponer antes las largas
+  (por ejemplo, un stack aislado) con su duración.
+- **Editar archivos solo con las herramientas nativas** (`Read`, `Edit`, `Write` en Claude Code;
+  `fs_write`, `str_replace` en Kiro): nada de `python -c`, `sed`, heredocs, `Set-Content` ni scripts
+  que escriban archivos. La shell queda para pruebas, compilaciones, git y comandos del sistema.
+- **Formateador de los hooks** (`tools\formatear\formatear.js`, en Claude Code y Kiro): formatea `.cs`,
+  `.sql`, `.ts`/`.js`, `.html` y `.css` tras cada edición; no toca `.md`, `.json` ni `.yml` para no
+  reformatear documentos enteros (antes reformateó el README completo).
+- La configuración de `~/.kiro` la aplica Claude Code con copia previa (decisión D1 de la Fase 7; antes
+  se daban los comandos al usuario por una regla del agente de Kiro).
 - PowerShell 5.1: no nombrar funciones `Cli` (alias de `Clear-Item`); `(valor)[0]` sobre un string
   devuelve el primer carácter; con `$ErrorActionPreference='Stop'` y `2>&1`, el progreso de docker
   falla; los scripts `.ps1` deben ser ASCII; la consola muestra mal las tildes pero los archivos son UTF-8.
@@ -228,11 +262,11 @@ git log --oneline -n 8                 # dónde terminó el trabajo
 .\ai-context.ps1 status
 ```
 
-Todas las fases (1 a 8) están cerradas; detalle en `docs/fase2-plan.md` a `docs/fase8-plan.md`. Quedan
-los pendientes menores de la sección 3.3 y las limitaciones documentadas en cada plan. Documentación relacionada:
-`docs/operacion.md` (comandos y reversión), `docs/fase0-baseline.md` (línea base) y `docs/rules.md`
-(PBI de arquitectura de referencia).
+Todas las fases (0 a 8) están cerradas; lo que queda está en la sección 3. Documentación
+relacionada: `docs/operacion.md` (comandos y reversión), `docs/faseN-plan.md` (diseño, pruebas y
+validación de cada fase), `docs/fase0-baseline.md` (línea base) y `docs/rules.md` (PBI de
+arquitectura de referencia).
 
-Backups: `backups\` (RDB de Valkey con SHA-256) y `~\ai-context-backups\` (copia del proyecto de la
-Fase 0, `fase1\` con `mcp.json`, `.claude.json` y archivos de la raíz). Contienen secretos: no mover
-a una carpeta sincronizada.
+Backups: `backups\` (RDB de Valkey y `context.db` con SHA-256) y `~\ai-context-backups\` (copia del
+proyecto de la Fase 0 y copias previas de configuración: `fase1\`, `fase7\` con `~/.kiro`, `fase8\`
+con `~/.claude` y `users.acl.pre-fase6`). Contienen secretos: no mover a una carpeta sincronizada.
