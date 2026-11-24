@@ -45,6 +45,8 @@ class GraphProjection(Protocol):
 
     def incoming(self, project: str, build_id: str, node_ids: list[str]) -> dict[str, list[str]] | None: ...
 
+    def drop(self, project: str) -> None: ...
+
 
 def _edge_member(src: str, etype: str, conf: str, path: str, line: int) -> str:
     return json.dumps([src, etype, conf, path, line], ensure_ascii=False, separators=(",", ":"))
@@ -82,13 +84,45 @@ class GraphEngine:
             raise GraphError("unavailable", "No hay acceso al índice para construir el grafo.")
         current = self.source.index_version(project)
         row = self._build_row(project)
-        if row and row["index_version"] == current:
-            return row
-        with self._lock(project):
-            row = self._build_row(project)
-            if row and row["index_version"] == current:
-                return row
-            return self.build(project, current)
+        if not (row and row["index_version"] == current):
+            with self._lock(project):
+                row = self._build_row(project)
+                if not (row and row["index_version"] == current):
+                    row = self.build(project, current)
+        self._touch(project)
+        return row
+
+    def _touch(self, project: str) -> None:
+        """Marca el uso del grafo (para borrar después los que no se consultan)."""
+        conn = db.connect(self.path)
+        try:
+            with db.write_tx(conn):
+                conn.execute("UPDATE graph_build SET last_used_at = ? WHERE project = ?", (self.clock(), project))
+        finally:
+            conn.close()
+
+    def prune(self, keep: set[str], max_age_days: int = 30) -> list[str]:
+        """Borra (SQLite y proyección) los grafos de proyectos fuera de `keep` o sin consultar en
+        `max_age_days` días. Devuelve los proyectos eliminados."""
+        limit = self.clock() - int(max_age_days) * 86_400_000
+        conn = db.connect(self.path)
+        try:
+            with db.write_tx(conn):
+                rows = conn.execute("SELECT project, COALESCE(last_used_at, built_at) FROM graph_build").fetchall()
+                victims = [p for p, used in rows if p not in keep or used < limit]
+                for p in victims:
+                    conn.execute("DELETE FROM graph_edge WHERE project = ?", (p,))
+                    conn.execute("DELETE FROM graph_node WHERE project = ?", (p,))
+                    conn.execute("DELETE FROM graph_build WHERE project = ?", (p,))
+        finally:
+            conn.close()
+        if self.projection is not None:
+            for p in victims:
+                try:
+                    self.projection.drop(p)
+                except Exception:  # noqa: BLE001
+                    pass
+        return victims
 
     def build(self, project: str, index_version: str | None = None) -> dict:
         t0 = time.time()

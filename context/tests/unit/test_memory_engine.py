@@ -391,4 +391,68 @@ def test_cli_show_y_apply_decision(env, key):
     for cmd in ("key-status", "verify-audit", "stats"):
         code, out = cli(cmd)
         assert code == 0
-    assert out == {"versions": {"approved": 1}, "approved_memories": 1, "approved_verified": 1}
+    assert {k: out[k] for k in ("versions", "approved_memories", "approved_verified")} == {
+        "versions": {"approved": 1}, "approved_memories": 1, "approved_verified": 1}
+    assert out["recent_24h"]["approved"] == 1
+
+
+# --------------------------------------------------------------------------- #
+# Revocación (Fase 9)
+# --------------------------------------------------------------------------- #
+def test_revocar_retira_la_memoria(env, key):
+    eng, _, _ = env
+    r = propose(eng)
+    decide(eng, key, r["memory_id"])
+    assert eng.search(SCOPES, "cedula")
+    out = decide(eng, key, r["memory_id"], decision="revoked", reason="la regla cambió")
+    assert out == {"status": "ok", "memory_id": r["memory_id"], "version": 1, "state": "revoked"}
+    assert eng.search(SCOPES, "cedula") == []
+    got = eng.get(SCOPES, r["memory_id"])
+    assert got["approved"] is None and got["versions"][0]["state"] == "revoked"
+    assert eng.show(r["memory_id"])["state"] == "revoked"
+    st = eng.stats()
+    assert st["approved_memories"] == 0 and st["approved_verified"] == 0 and st["versions"] == {"revoked": 1}
+    assert st["recent_24h"] == {"hours": 24, "approved": 1, "rejected": 0, "revoked": 1}
+    actions = [json.loads(e)["action"] for (e,) in sqlite3.connect(eng.path).execute("SELECT entry FROM audit")]
+    assert actions[-1] == "revoked" and eng.verify_audit()["ok"]
+
+
+def test_solo_se_revoca_la_vigente_y_una_vez(env, key):
+    eng, _, _ = env
+    r = propose(eng)
+    with pytest.raises(MemoryEngineError) as exc:
+        decide(eng, key, r["memory_id"], decision="revoked")
+    assert exc.value.code == "not_revocable"
+    decide(eng, key, r["memory_id"])
+    decide(eng, key, r["memory_id"], decision="revoked")
+    with pytest.raises(MemoryEngineError) as exc:
+        decide(eng, key, r["memory_id"], decision="revoked")
+    assert exc.value.code == "not_revocable"
+    with pytest.raises(MemoryEngineError) as exc:
+        decide(eng, key, r["memory_id"], decision="revoked", signer=Key())
+    assert exc.value.code in ("invalid_signature", "not_revocable")
+
+
+def test_tras_revocar_se_puede_aprobar_una_version_nueva(env, key):
+    eng, _, _ = env
+    r = propose(eng)
+    decide(eng, key, r["memory_id"])
+    decide(eng, key, r["memory_id"], decision="revoked")
+    propose(eng, body="Ahora valida la cédula y el correo.", memory_id=r["memory_id"])
+    decide(eng, key, r["memory_id"], 2)
+    assert [h["version"] for h in eng.search(SCOPES, "correo")] == [2]
+
+
+def test_revocacion_sin_firma_valida_no_surte_efecto(env, key):
+    eng, base, _ = env
+    r = propose(eng)
+    decide(eng, key, r["memory_id"])
+    conn = sqlite3.connect(base)
+    conn.execute("INSERT INTO used_nonce (nonce, purpose, at) VALUES ('n1', 'x', 0)")
+    conn.execute("INSERT INTO revocation (memory_id, version, payload, signature, key_id, nonce, issued_at, "
+                 "expires_at, received_at) VALUES (?, 1, '{}', '00', ?, 'n1', 0, 0, 0)", (r["memory_id"], key.id))
+    conn.commit()
+    with pytest.raises(sqlite3.DatabaseError, match="solo anexar"):
+        conn.execute("DELETE FROM revocation")
+    conn.close()
+    assert [h["memory_id"] for h in eng.search(SCOPES, "cedula")] == [r["memory_id"]]

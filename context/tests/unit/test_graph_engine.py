@@ -215,6 +215,10 @@ class FakeProjection:
     def publish(self, project, build_id, incoming):
         self.data = {"build": build_id, "in": incoming}
 
+    def drop(self, project):
+        self.dropped = getattr(self, "dropped", []) + [project]
+        self.data = {}
+
     def incoming(self, project, build_id, ids):
         if self.fail:
             raise ConnectionError("valkey caido")
@@ -298,6 +302,22 @@ def test_vecinos(engine):
         engine.neighbors("p1", "X", direction="arriba")
 
 
+def test_uso_y_limpieza_de_grafos(engine):
+    t = [1_000_000_000]
+    engine.clock = lambda: t[0]
+    engine.ensure_built("p1")
+    engine.ensure_built("p2")
+    assert {b["project"]: b["last_used_at"] for b in engine.stats()} == {"p1": t[0], "p2": t[0]}
+    t[0] += 10 * 86_400_000
+    engine.impact("p2", "CrearAfiliadoCommand")              # p2 se usa; p1 no
+    t[0] += 25 * 86_400_000                                  # p1 lleva 35 días sin uso
+    assert engine.prune({"p1", "p2"}, max_age_days=30) == ["p1"]
+    assert [b["project"] for b in engine.stats()] == ["p2"]
+    assert engine.projection.dropped == ["p1"]
+    assert engine.prune({"p1"}, max_age_days=30) == ["p2"]   # p2 ya no está en el registro
+    assert engine.stats() == []
+
+
 # --------------------------------------------------------------------------- #
 # Adaptadores de Valkey
 # --------------------------------------------------------------------------- #
@@ -357,6 +377,27 @@ def test_proyeccion_publica_lee_y_borra_builds_viejos():
     keys = set(proj._client.sets)
     assert keys == {"repoctx:graph:v1:p1:b2:in:type:z"}
     assert proj._client.kv == {"repoctx:graph:v1:p1:current": "b2"}
+    proj.publish("p2", "c1", {"type:w": ["m4"]})
+    proj.drop("p1")
+    assert set(proj._client.sets) == {"repoctx:graph:v1:p2:c1:in:type:w"}
+    assert proj._client.kv == {"repoctx:graph:v1:p2:current": "c1"}
+
+
+def test_estado_en_una_llamada(engine, tmp_path, monkeypatch):
+    from memory_engine import MemoryEngine
+    monkeypatch.setattr(shared_config, "DB_PATH", str(engine.path))
+    monkeypatch.setattr(mcp_server, "_GRAPH", engine)
+    monkeypatch.setattr(mcp_server, "_MEMORY", MemoryEngine(engine.path, pubkey_path=tmp_path / "no.json"))
+    monkeypatch.setattr(mcp_server, "_INVALIDATION", None)
+    monkeypatch.setattr(mcp_server, "_LEDGER", None)
+    monkeypatch.setattr(mcp_server, "_active_project",
+                        lambda ws=None: (Path("C:/REPOSITORIOS/p1"), {"status": "active", "project": {"id": "p1"}}))
+    mcp_server.memory_propose_tool("Regla", "Cuerpo", "fact")
+    out = mcp_server.ai_context_status_tool()
+    assert out["status"] == "ok" and out["proposals_pending"] == 1 and out["stale_memories"] == 0
+    assert out["ledger_attention"] == 0
+    assert out["recent_24h"] == {"hours": 24, "approved": 0, "rejected": 0, "revoked": 0}
+    assert out["graph"]["built"] is False
 
 
 # --------------------------------------------------------------------------- #

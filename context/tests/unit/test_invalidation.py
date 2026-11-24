@@ -47,6 +47,18 @@ class FakeIndex:
     def index_version(self, project):
         return None if project in self.down else str(self.versions.get(project, 0))
 
+    # Fase 9: fragmentos por archivo [(inicio, fin, texto)]; el sha del archivo se deriva del texto.
+    def put_chunks(self, project, path, chunks):
+        self.texts = getattr(self, "texts", {})
+        self.texts.setdefault(project, {})[path] = chunks
+        self.put(project, path, ("c" + str(abs(hash(tuple(chunks)))) * 64)[:64])
+
+    def chunks(self, project, path):
+        texts = getattr(self, "texts", {})
+        if project in self.down or path not in texts.get(project, {}):
+            return None
+        return [{"start_line": a, "end_line": b, "text": t} for a, b, t in texts[project][path]]
+
 
 SHA = {n: (n * 64)[:64] for n in "abcdef"}
 
@@ -198,6 +210,46 @@ def test_version_nueva_vuelve_a_fresh(env, idx):
     approve(mem, key, r["memory_id"], 2)
     assert state(inv, r["memory_id"], 2)["state"] == "fresh"
     assert v2["version"] == 2
+
+
+# --------------------------------------------------------------------------- #
+# Invalidación por fragmento (Fase 9)
+# --------------------------------------------------------------------------- #
+CS = "src/Svc.cs"
+ORIG = [(1, 5, "using X;"), (6, 20, "public bool Validar() => true;"), (21, 40, "public void Otro() {}")]
+
+
+def test_ligar_con_lineas_guarda_los_fragmentos_citados(env, idx):
+    inv, mem, *_ = env
+    idx.put_chunks("p1", CS, ORIG)
+    (e,) = inv.bind("p1", [{"path": CS, "lines": "8-12"}])
+    assert len(e["chunks"]) == 1
+    (e2,) = inv.bind("p1", [{"path": CS, "lines": "L4-L22"}])
+    assert len(e2["chunks"]) == 3
+    (e3,) = inv.bind("p1", [{"path": CS}])
+    assert "chunks" not in e3
+
+
+def test_cambio_fuera_del_fragmento_no_invalida(env, idx):
+    inv, mem, *_ = env
+    idx.put_chunks("p1", CS, ORIG)
+    r = propose(mem, inv, [CS])
+    r2 = mem.propose(P1, "fact", "Validar", "Validar devuelve true.", evidence=[{"path": CS, "lines": "8-12"}],
+                     allowed_scopes=SCOPES, binder=Binder(inv, "p1"))
+    idx.put_chunks("p1", CS, [ORIG[0], ORIG[1], (21, 40, "public void Otro() { cambio(); }")])
+    assert state(inv, r["memory_id"])["state"] == "stale"          # sin líneas: archivo completo
+    assert state(inv, r2["memory_id"])["state"] == "fresh"         # el fragmento citado no cambió
+    idx.put_chunks("p1", CS, [(1, 9, "using X;\nusing Y;"), (10, 24, ORIG[1][2]), ORIG[2]])
+    assert state(inv, r2["memory_id"])["state"] == "fresh"         # se movió, pero es el mismo texto
+    idx.put_chunks("p1", CS, [ORIG[0], (6, 20, "public bool Validar() => false;"), ORIG[2]])
+    s = state(inv, r2["memory_id"])
+    assert s["state"] == "stale" and s["reasons"][0]["chunks_changed"] == 1
+
+
+def test_lineas_que_no_se_entienden_usan_el_archivo(env, idx):
+    from invalidation_engine.engine import parse_lines
+    assert parse_lines("40-58") == (40, 58) and parse_lines("L58-L40") == (40, 58) and parse_lines("7") == (7, 7)
+    assert parse_lines("toda la clase") is None and parse_lines(None) is None
 
 
 # --------------------------------------------------------------------------- #

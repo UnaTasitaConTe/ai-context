@@ -28,4 +28,7 @@ data/
 *.log
 *.pid
 .coverage
+
+# Huella del despliegue de esta máquina (ai-context.ps1 baseline, Fase 9)
+deploy-baseline.json
 **/valkey/*.acl*

@@ -2,6 +2,7 @@ import functools
 import hmac
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -610,6 +611,76 @@ def graph_status_tool(build: bool = False, workspace: str | None = None) -> dict
     return _graph_call(workspace, [], fn)
 
 
+# --------------------------------------------------------------------------- #
+# Estado en una sola llamada (Fase 9): lo usa el hook SessionStart
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+@instrumented("ai_context_status_tool")
+def ai_context_status_tool(workspace: str | None = None) -> dict:
+    """Resumen de IA Context para el proyecto del workspace, en una sola llamada:
+    propuestas de memoria pendientes, memorias aprobadas desactualizadas, operaciones del
+    ledger que necesitan atención, aprobaciones y revocaciones de las últimas 24 h y estado
+    del grafo."""
+    err = _check_str("workspace", workspace)
+    if err:
+        return _bad_arg(err)
+    root, info = _active_project(workspace)
+    if root is None:
+        return info
+    project = info["project"]["id"]
+    mem = _memory()
+    if mem is None:
+        return {"project": project, "status": "unavailable",
+                "message": "El estado solo está disponible en el servicio permanente."}
+    from memory_engine import GLOBAL_SCOPE
+    scopes = (f"project:{project}", GLOBAL_SCOPE)
+    out = {"project": project, "status": "ok"}
+
+    def part(name, fn):
+        try:
+            out[name] = fn()
+        except Exception:  # noqa: BLE001 - una parte no tumba el resumen
+            log.exception("ai_context_status_tool: %s", name)
+            out[name] = None
+
+    part("proposals_pending", lambda: len(mem.proposals(scopes, state="proposed", limit=50)))
+
+    def stale():
+        from invalidation_engine import memory_subject
+        inv = _invalidation()
+        approved = mem.approved_current(scopes)
+        if inv is None or not approved:
+            return 0
+        states = inv.evaluate([memory_subject(m, v) for m, v in approved])
+        return sum(1 for s in states.values() if s["state"] == "stale")
+
+    part("stale_memories", stale)
+    part("ledger_attention", lambda: len(_ledger().history(f"project:{project}", attention=True, limit=100)))
+    part("recent_24h", lambda: mem.recent(24))
+    part("graph", lambda: _graph().status(project))
+    return out
+
+
+_GRAPH_PRUNE_SECONDS = 6 * 3600
+_GRAPH_MAX_AGE_DAYS = int(os.getenv("REPO_CONTEXT_GRAPH_MAX_AGE_DAYS", "30"))
+
+
+def _graph_pruner(stop: threading.Event) -> None:
+    """Borra los grafos de proyectos deshabilitados, fuera del registro o sin consultar en
+    REPO_CONTEXT_GRAPH_MAX_AGE_DAYS días (por defecto 30), al arrancar y cada 6 horas."""
+    while not stop.is_set():
+        try:
+            g = _graph()
+            if g is not None:
+                keep = {p["id"] for p in registry.list_projects() if p.get("enabled", True)}
+                removed = g.prune(keep, _GRAPH_MAX_AGE_DAYS)
+                if removed:
+                    log.info("graph: grafos eliminados %s", removed)
+        except Exception:
+            log.exception("graph pruner")
+        stop.wait(_GRAPH_PRUNE_SECONDS)
+
+
 def _invalidation_sweeper(stop: threading.Event) -> None:
     """Reevalúa la frescura cuando cambia el index_version de un proyecto (cada 30 s)."""
     while not stop.is_set():
@@ -810,6 +881,8 @@ def main():
                          name="ledger-sweeper", daemon=True).start()
         threading.Thread(target=_invalidation_sweeper, args=(threading.Event(),),
                          name="invalidation-sweeper", daemon=True).start()
+        threading.Thread(target=_graph_pruner, args=(threading.Event(),),
+                         name="graph-pruner", daemon=True).start()
 
     import uvicorn
     app = BearerAuthMiddleware(mcp.streamable_http_app(), config.AUTH_TOKEN)

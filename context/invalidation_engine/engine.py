@@ -6,7 +6,9 @@ de Valkey ni de MCP: el acceso al índice llega como un `IndexReader` inyectado.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import time
 from typing import Callable, Protocol
 
@@ -40,6 +42,26 @@ def normalize_path(path: str) -> str:
     while p.startswith("./"):
         p = p[2:]
     return p.lstrip("/").lower()
+
+
+_LINES_RE = re.compile(r"(\d+)(?:\s*[-–:]\s*L?(\d+))?")
+
+
+def parse_lines(lines) -> tuple[int, int] | None:
+    """'40-58', 'L40-L58', '40' -> (40, 58) / (40, 40); otra cosa -> None."""
+    if not isinstance(lines, str):
+        return None
+    m = _LINES_RE.search(lines.replace("L", "").replace("l", ""))
+    if not m:
+        return None
+    a = int(m.group(1))
+    b = int(m.group(2)) if m.group(2) else a
+    return (min(a, b), max(a, b)) if a > 0 else None
+
+
+def chunk_hash(text: str) -> str:
+    """Huella del texto de un fragmento del índice (16 hex)."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
 
 
 def _row(cur, row) -> dict:
@@ -79,15 +101,42 @@ class InvalidationEngine:
                 raise InvalidationError("evidence_outdated",
                                         f"El sha256 indicado para '{e['path']}' no coincide con el índice; "
                                         "reindexe o revise el archivo.")
-            out.append({**e, "project": project, "path": hit["path"], "sha256": hit["sha256"]})
+            item = {**e, "project": project, "path": hit["path"], "sha256": hit["sha256"]}
+            hashes = self._cited_chunks(project, hit["path"], e.get("lines"))
+            if hashes:
+                item["chunks"] = hashes                    # dentro del contenido firmado
+            out.append(item)
         return out
+
+    def _chunks_of(self, project: str, path: str) -> list[dict] | None:
+        fn = getattr(self.reader, "chunks", None)          # lectores sin fragmentos: regla de archivo
+        if fn is None:
+            return None
+        try:
+            return fn(project, path)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _cited_chunks(self, project: str, path: str, lines) -> list[str] | None:
+        """Hashes del texto de los fragmentos del índice que cubren las líneas citadas (Fase 9)."""
+        span = parse_lines(lines)
+        if span is None:
+            return None
+        chunks = self._chunks_of(project, path)
+        if not chunks:
+            return None
+        a, b = span
+        hashes = {chunk_hash(c["text"]) for c in chunks
+                  if (c.get("start_line") or 0) <= b and (c.get("end_line") or 0) >= a}
+        return sorted(hashes) or None
 
     @staticmethod
     def record(conn, subject: str, evidence: list[dict], now: int) -> None:
         """Guarda las ligaduras del sujeto dentro de la transacción del llamador."""
         for e in evidence:
-            conn.execute("INSERT OR REPLACE INTO binding (subject, project, path, sha256, created_at) "
-                         "VALUES (?, ?, ?, ?, ?)", (subject, e["project"], e["path"], e["sha256"], now))
+            chunks = json.dumps(e["chunks"]) if e.get("chunks") else None
+            conn.execute("INSERT OR REPLACE INTO binding (subject, project, path, sha256, created_at, chunk_hashes) "
+                         "VALUES (?, ?, ?, ?, ?, ?)", (subject, e["project"], e["path"], e["sha256"], now, chunks))
 
     # ------------------------------------------------------------------ #
     # Evaluar
@@ -97,8 +146,8 @@ class InvalidationEngine:
         if not subjects:
             return out
         marks = ",".join("?" * len(subjects))
-        cur = conn.execute(f"SELECT subject, project, path, sha256 FROM binding WHERE subject IN ({marks})",
-                           tuple(subjects))
+        cur = conn.execute(f"SELECT subject, project, path, sha256, chunk_hashes FROM binding "
+                           f"WHERE subject IN ({marks})", tuple(subjects))
         rows = [_row(cur, r) for r in cur.fetchall()]
         by_project: dict[str, list[dict]] = {}
         for r in rows:
@@ -119,9 +168,24 @@ class InvalidationEngine:
                 continue
             hit = found.get(normalize_path(r["path"]))
             actual = hit["sha256"] if hit else None
-            if actual != r["sha256"]:
-                v["stale"].append({"project": r["project"], "path": r["path"],
-                                   "expected": r["sha256"], "actual": actual})
+            if actual == r["sha256"]:
+                continue
+            if actual is not None and r.get("chunk_hashes"):
+                # El archivo cambió, pero solo cuenta si cambió alguno de los fragmentos citados
+                # (aunque se hayan movido dentro del archivo).
+                current = self._chunks_of(r["project"], r["path"])
+                if current is None:
+                    v["unknown"] = True
+                    continue
+                have = {chunk_hash(c["text"]) for c in current}
+                missing = [h for h in json.loads(r["chunk_hashes"]) if h not in have]
+                if not missing:
+                    continue
+                v["stale"].append({"project": r["project"], "path": r["path"], "expected": r["sha256"],
+                                   "actual": actual, "chunks_changed": len(missing)})
+                continue
+            v["stale"].append({"project": r["project"], "path": r["path"],
+                               "expected": r["sha256"], "actual": actual})
         for s, v in verdict.items():
             if v["stale"]:
                 out[s] = {"state": "stale", "reasons": sorted(v["stale"], key=lambda x: (x["project"], x["path"]))}

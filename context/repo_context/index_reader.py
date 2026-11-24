@@ -6,6 +6,7 @@ Implementa `invalidation_engine.IndexReader` sobre las claves que escribe
 """
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 
@@ -56,6 +57,24 @@ class ValkeyIndexReader:
         for rel, meta in zip(rels, pipe.execute()):
             if meta and meta.get("sha256") and meta.get("path"):
                 out[rel.lower()] = {"path": meta["path"], "sha256": meta["sha256"]}
+        return out
+
+    def chunks(self, project: str, path: str) -> list[dict] | None:
+        """Fragmentos del archivo en el índice: [{start_line, end_line, text}] (Fase 9)."""
+        base = self._base(project)
+        if base is None:
+            return None
+        client = self._redis()
+        meta = client.hgetall(base + "file:" + path_hash(_normalize(path)))
+        if not meta:
+            return None
+        ids = json.loads(meta.get("chunks", "[]"))
+        out = []
+        for raw in (client.mget([base + "chunk:" + c for c in ids]) if ids else []):
+            if raw:
+                c = json.loads(raw)
+                out.append({"start_line": c.get("start_line"), "end_line": c.get("end_line"),
+                            "text": c.get("text") or ""})
         return out
 
     def index_version(self, project: str) -> str | None:

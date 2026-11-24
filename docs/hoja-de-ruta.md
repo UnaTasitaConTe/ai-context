@@ -35,15 +35,18 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | 6. Graph Engine                                                      | Hecha (2026-11-23), ver `fase6-plan.md` |
 | 7. Integración con Kiro                                              | Hecha (2026-11-23), ver `fase7-plan.md` |
 | 8. Integración con Claude Code                                       | Hecha (2026-11-23), ver `fase8-plan.md` |
+| 9. Mejoras sobre limitaciones (revocación, estado, grafo, fragmentos, `baseline`) | Hecha (2026-11-24), ver `fase9-plan.md` |
 
 Estado operativo verificado (2026-11-24):
 
 - 4 contenedores sanos: `context-valkey`, `context-mcp`, `pg-cache-valkey`, `pg-cache-mcp`.
-- `.\ai-context.ps1 doctor`: 0 FAIL. Único warning esperado: 21 namespaces en Valkey frente a 19
-  proyectos. Comprueba también SQLite (esquema 4), ledger, memorias (clave, auditoría, firmas),
-  invalidación y la ACL del grafo.
-- Pruebas: 270 en `context` y 23 en `pg-cache`.
-- `repo-context` publica 19 tools (búsqueda, ledger, memorias, grafo) más `memory_approve_tool` del shim.
+- `.\ai-context.ps1 doctor`: 0 FAIL. Warnings esperados: 21 namespaces en Valkey frente a 19
+  proyectos y, durante 24 h, el aviso de aprobaciones o revocaciones recientes. Comprueba también
+  SQLite (esquema 5), ledger, memorias (clave, auditoría, firmas), invalidación, grafos, ACL del grafo y
+  la referencia del despliegue (`baseline`).
+- Pruebas: 281 en `context` y 23 en `pg-cache`.
+- `repo-context` publica 20 tools (búsqueda, ledger, memorias, grafo y estado) más `memory_approve_tool`
+  del shim.
 - Datos: `context-valkey` unas 128.800 claves (incluida la proyección del grafo); `context.db` 34 MB
   (grafo de `makers-module-mffvp-backend`); `pg-cache-valkey` 331 claves.
 - Calidad de búsqueda (línea base de la Fase 0): principal MRR 0,628 y recall@5 0,72; holdout MRR
@@ -72,26 +75,29 @@ la raíz (Fase 1) y el hook de reindexado del README (sustituido en las Fases 7 
   línea base nueva (`eval/`) antes del próximo cambio de ranking.
 - **Formateo desde Kiro** en una sesión real (que su tool de escritura envíe la ruta en `path`): probado
   solo con un evento simulado.
+- **Detección de cambios del despliegue** (`baseline`): comprobado que coincide tras generarla; no
+  probado en vivo que una diferencia real dé WARN.
 
 ### 3.3 Limitaciones conocidas (aceptadas o por decidir)
 
 | Área         | Limitación                                                                              | Referencia        |
 | ------------ | --------------------------------------------------------------------------------------- | ----------------- |
-| Seguridad    | Quien tenga acceso a Docker puede alterar el despliegue; las reglas `ask` son un freno, no una frontera | Fase 4 D3, Fase 8 D1 |
-| Seguridad    | La clave de aprobación no tiene contraseña (aprobación desde el chat): cualquier proceso del usuario puede firmar. No se puede respaldar; si se borra, hay que crear otra y reinicializar la fijada | Fase 8, 8.9 |
+| Seguridad    | Quien tenga acceso a Docker puede alterar el despliegue; las reglas `ask` son un freno, no una frontera. **Mitigado (Fase 9):** `baseline` y `doctor` detectan los cambios, pero un agente con Docker también podría rehacer la referencia | Fase 4 D3, Fase 8 D1, Fase 9 D |
+| Seguridad    | La clave de aprobación no tiene contraseña: cualquier proceso del usuario puede firmar. No se puede respaldar; si se borra, hay que crear otra y reinicializar la fijada. **Mitigado (Fase 9):** avisos de aprobaciones y revocaciones de 24 h y revocación firmada | Fase 8, 8.9; Fase 9 A |
 | Seguridad    | En Kiro, responder "trust" al permiso de `memory_approve_tool` deja de pedirlo en esa sesión | Fase 7 |
-| Memorias     | No hay revocación ni retirada: las aprobadas (incluidas las de aceptación) solo se sustituyen con una versión nueva | Fase 4 |
 | Ledger       | Sin política de retención de `event`; quedan operaciones de aceptación y un `reindex` simulado de la Fase 3 | Fase 3 |
-| Invalidación | Granularidad de archivo completo; el índice es la referencia (un cambio no cuenta hasta reindexar); el barrido de 30 s no registra cambios deshechos entre barridos | Fase 5 |
+| Invalidación | El índice es la referencia (un cambio no cuenta hasta reindexar); el barrido de 30 s no registra cambios deshechos entre barridos; las evidencias sin `lines` siguen la regla de archivo completo | Fase 5, Fase 9 C |
 | Grafo        | Aproximado (regex): 15,7 % de `uses` con confianza `low`; líneas aproximadas; solo C#, TypeScript y GraphQL; se reconstruye en la siguiente consulta, sin hilo de fondo | Fase 6 |
-| Grafo        | Crece por proyecto consultado (34 MB en SQLite y unas 5.500 claves en Valkey para uno de 5.000 archivos) y no se limpian los grafos de proyectos que se desregistran | Fase 6 |
 | Kiro         | Sin contexto al iniciar (`AgentSpawn` no se dispara) ni registro de comandos en el ledger (sus hooks no ven la shell) | Fase 7 |
-| Claude Code  | Latencia de hooks: `SessionStart` unos 4,4 s por sesión; `PreToolUse` unos 3,6 s en los comandos con efectos | Fase 8 |
+
+Resueltas en la Fase 9: revocación de memorias, crecimiento del grafo (limpieza automática), latencia
+de los hooks de Claude Code (inicio de sesión de 4,4 s a 1,5 s; aviso previo a comandos de 3,6 s a 1,6 s)
+e invalidación por archivo completo cuando la evidencia cita líneas.
 
 ### 3.4 Mantenimiento menor (requiere autorización)
 
-- `backups\` acumula 21 carpetas y 2,07 GB de las pruebas y despliegues del 2026-11-23: definir una
-  política de retención y limpiar.
+- `backups\` acumula unas 24 carpetas y más de 2 GB de las pruebas y despliegues del 2026-11-23 y 24:
+  definir una política de retención y limpiar.
 - Dos namespaces en `context-valkey` sin proyecto registrado y claves `pgmcp:v1:*` antiguas en el mismo
   volumen.
 - Volumen anónimo `c5900cf9...` de origen desconocido: no tocar.

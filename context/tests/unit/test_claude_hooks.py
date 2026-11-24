@@ -78,24 +78,26 @@ def test_main_salida_ascii(monkeypatch, capsys):
 # --------------------------------------------------------------------------- #
 # SessionStart
 # --------------------------------------------------------------------------- #
-def test_inicio_de_sesion_con_pendientes():
-    svc = FakeService({
-        "memory_proposals_tool": {"status": "ok", "proposals": [{}, {}]},
-        "ledger_history_tool": lambda a: {"status": "ok", "operations": (
-            [{"op_class": "verifiable"}] if a["state"] == "unknown"
-            else [{"op_class": "non_idempotent"}, {"op_class": "safe"}])},
-    })
-    out = ch.session_start({}, PROJECT, call=svc, stale=lambda p: 3)
+def test_inicio_de_sesion_con_pendientes_en_una_llamada():
+    svc = FakeService({"ai_context_status_tool": {
+        "status": "ok", "proposals_pending": 2, "stale_memories": 3, "ledger_attention": 2,
+        "recent_24h": {"approved": 1, "rejected": 0, "revoked": 1}}})
+    out = ch.session_start({}, PROJECT, call=svc)
     text = out["hookSpecificOutput"]["additionalContext"]
     assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "'p1'" in text and "memory_search_tool" in text
     assert "2 propuestas" in text and "3 memorias aprobadas desactualizadas" in text
     assert "2 operaciones del Execution Ledger" in text
-    assert all(a["workspace"] == ROOT for _, a in svc.calls)
+    assert "1 memorias aprobadas y 1 revocadas" in text
+    assert svc.calls == [("ai_context_status_tool", {"workspace": ROOT})]
 
 
-def test_inicio_de_sesion_sin_servicio():
-    out = ch.session_start({}, PROJECT, call=FakeService(), stale=lambda p: None)
+def test_inicio_de_sesion_sin_pendientes_ni_servicio():
+    quiet = FakeService({"ai_context_status_tool": {"status": "ok", "proposals_pending": 0, "stale_memories": 0,
+                                                   "ledger_attention": 0, "recent_24h": {"approved": 0}}})
+    text = ch.session_start({}, PROJECT, call=quiet)["hookSpecificOutput"]["additionalContext"]
+    assert text.count("\n") == 0
+    out = ch.session_start({}, PROJECT, call=FakeService())
     assert "no respondió" in out["hookSpecificOutput"]["additionalContext"]
 
 
@@ -271,11 +273,71 @@ def test_aprobacion_ejecuta_el_script_confirmado(monkeypatch):
     assert title == "Validación de cédula"
 
 
+def test_revocacion_exige_motivo_y_pasa_revoke(monkeypatch):
+    import base64
+    seen = {}
+    monkeypatch.setattr("subprocess.run", lambda cmd, **kw: seen.setdefault("cmd", cmd) and SimpleNamespace(
+        returncode=0, stdout='{"status":"ok","memory_id":"mem_1","version":1,"state":"revoked"}', stderr=""))
+    assert shim._approve_local({"memory_id": "mem_1", "title": "t", "decision": "revoked"})["status"] == \
+        "invalid_argument"
+    out = shim._approve_local({"memory_id": "mem_1", "title": "t", "decision": "revoked", "reason": "ya no aplica"})
+    assert out["state"] == "revoked"
+    cmd = seen["cmd"]
+    assert "-Revoke" in cmd and "-Reject" not in cmd
+    assert base64.b64decode(cmd[cmd.index("-NoteB64") + 1]).decode() == "ya no aplica"
+
+
 def test_aprobacion_informa_el_fallo(monkeypatch):
     monkeypatch.setattr("subprocess.run", lambda *a, **k: SimpleNamespace(
         returncode=1, stdout="", stderr="El titulo confirmado no coincide con el de la propuesta. No se firma."))
     out = shim._approve_local({"memory_id": "mem_1", "title": "otro"})
     assert out["status"] == "error" and "no coincide" in out["message"]
+
+
+def test_cliente_mcp_minimo(monkeypatch):
+    import http.server
+    import threading
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((body.get("method"), self.headers.get("mcp-session-id"), self.headers.get("Authorization")))
+            if body.get("method") == "initialize":
+                msg = {"jsonrpc": "2.0", "id": body["id"], "result": {"protocolVersion": "2025-06-18"}}
+                data = f"event: message\ndata: {json.dumps(msg)}\n\n".encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("mcp-session-id", "s-1")
+            elif body.get("method") == "notifications/initialized":
+                data = b""
+                self.send_response(202)
+            else:
+                text = json.dumps({"status": "ok", "tool": body["params"]["name"]})
+                msg = {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": text}]}}
+                data = json.dumps(msg).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(ch.config, "HTTP_URL", f"http://127.0.0.1:{srv.server_port}/mcp")
+        monkeypatch.setattr(ch.config, "AUTH_TOKEN", "t" * 32)
+        out = ch.call_service([("ai_context_status_tool", {"workspace": ROOT}), ("otra_tool", {})])
+        assert out == [{"status": "ok", "tool": "ai_context_status_tool"}, {"status": "ok", "tool": "otra_tool"}]
+        assert [m for m, _, _ in seen] == ["initialize", "notifications/initialized", "tools/call", "tools/call"]
+        assert seen[2][1] == "s-1" and seen[0][2] == "Bearer " + "t" * 32
+    finally:
+        srv.shutdown()
+    monkeypatch.setattr(ch.config, "HTTP_URL", "http://127.0.0.1:1/mcp")
+    assert ch.call_service([("x", {})]) == [None]
 
 
 def test_errores_de_conexion():

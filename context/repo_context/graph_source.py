@@ -84,6 +84,13 @@ class ValkeyGraphProjection(ValkeyIndexReader):
         for i in range(0, len(stale), _BATCH):
             client.delete(*stale[i:i + _BATCH])
 
+    def drop(self, project: str) -> None:
+        """Borra toda la proyección de un proyecto (puntero incluido)."""
+        client = self._redis()
+        keys = list(client.scan_iter(match=self._key(project, "*"), count=1000))
+        for i in range(0, len(keys), _BATCH):
+            client.delete(*keys[i:i + _BATCH])
+
     def incoming(self, project: str, build_id: str, node_ids: list[str]) -> dict[str, list[str]] | None:
         client = self._redis()
         if client.get(self._key(project, "current")) != build_id:

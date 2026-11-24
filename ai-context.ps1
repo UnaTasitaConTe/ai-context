@@ -21,10 +21,13 @@
               -Note "<texto>" las resuelve como persona (abandoned permite reintentar)
       memory  Memory Engine de context: sin opciones lista las propuestas pendientes;
               -Show <id> [-Version n] muestra una; -Approve <id> o -Reject <id>
-              [-Version n] la decide con su firma (Windows pide la contrasena de la
-              clave); -Keygen [-Rotate] [-NoPassword] crea o rota la clave de aprobacion
+              [-Version n] la decide con su firma; -Revoke <id> -Note "<motivo>"
+              retira la version aprobada vigente; -Keygen [-Rotate] [-NoPassword] crea o rota la clave de aprobacion
               (-NoPassword: sin contrasena, para aprobar desde Claude Code o Kiro);
               -Stale lista las aprobadas cuya evidencia cambio en el indice
+      baseline guarda la huella del despliegue de context (imagen, compose, ACL, clave
+              publica montada y seguridad del contenedor); doctor avisa de cualquier
+              diferencia. Ejecutelo tras cada despliegue que usted haya autorizado
 
     -Target context|pg|all (por defecto all). Orden de arranque: context, pg.
     Orden de parada: pg, context.
@@ -42,7 +45,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("start", "stop", "status", "logs", "doctor", "backup", "restore", "ledger", "memory")]
+    [ValidateSet("start", "stop", "status", "logs", "doctor", "backup", "restore", "ledger", "memory", "baseline")]
     [string]$Command,
 
     [ValidateSet("context", "pg", "all")]
@@ -70,6 +73,7 @@ param(
     [string]$Show,
     [string]$Approve,
     [string]$Reject,
+    [string]$Revoke,
     [int]$Version = 0,
     [switch]$Keygen,
     [switch]$Rotate,
@@ -607,6 +611,7 @@ function Invoke-Doctor {
                 elseif ([int]$lj.attention -gt 0) { Write-Result "WARN" "ledger: $($lj.attention) operaciones necesitan atencion (.\ai-context.ps1 ledger)" }
                 else { Write-Result "OK" "ledger: ninguna operacion necesita atencion" }
                 Test-MemoryHealth $s
+                Test-DeployBaseline $s
             }
             elseif ($j -and $j.error) { Write-Result "FAIL" "SQLite: $($j.error)" }
             elseif ($j -and -not $j.exists) { Write-Result "FAIL" "SQLite: no existe $($j.path)" }
@@ -733,6 +738,55 @@ function Invoke-Ledger {
 }
 
 # --------------------------------------------------------------------------- #
+# baseline (huella del despliegue de context, Fase 9)
+# --------------------------------------------------------------------------- #
+function Get-DeployFingerprint {
+    # Huella del despliegue: lo que un agente con Docker podria cambiar sin avisar.
+    param($Stack)
+    $fp = [ordered]@{}
+    $fp["imagen"] = ((Get-DockerOutput @("inspect", $Stack.App, "--format", "{{.Image}}")).Lines -join "").Trim()
+    foreach ($f in "compose.yml", "Dockerfile", "valkey\users.acl") {
+        $p = Join-Path $Stack.Dir $f
+        $fp["archivo $f"] = if (Test-Path $p) { (Get-FileHash $p -Algorithm SHA256).Hash.ToLower() } else { "(no existe)" }
+    }
+    $pub = Join-Path $env:LOCALAPPDATA "ai-context\memory-approver.pub.json"
+    $fp["clave publica montada"] = if (Test-Path $pub) { (Get-FileHash $pub -Algorithm SHA256).Hash.ToLower() } else { "(no existe)" }
+    $sec = '{{.HostConfig.ReadonlyRootfs}}|{{.HostConfig.CapDrop}}|{{.HostConfig.SecurityOpt}}|{{.Config.User}}|{{.HostConfig.Privileged}}'
+    $fp["seguridad del contenedor"] = ((Get-DockerOutput @("inspect", $Stack.App, "--format", $sec)).Lines -join "").Trim()
+    $mounts = '{{range .Mounts}}{{.Source}}>{{.Destination}}:{{.RW}} {{end}}'
+    $fp["montajes"] = ((Get-DockerOutput @("inspect", $Stack.App, "--format", $mounts)).Lines -join "").Trim()
+    $fp
+}
+
+function Save-DeployBaseline {
+    $s = $Stacks["context"]
+    $a = Get-ContainerInfo $s.App
+    if (-not $a -or $a.State -ne "running") { throw "$($s.App) debe estar en ejecucion." }
+    $fp = Get-DeployFingerprint $s
+    $doc = [ordered]@{ creada = (Get-Date).ToString("s"); huella = $fp }
+    $path = Join-Path $s.Dir "deploy-baseline.json"
+    [IO.File]::WriteAllText($path, ($doc | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+    Write-Result "OK" "referencia del despliegue guardada en $path"
+}
+
+function Test-DeployBaseline {
+    param($Stack)
+    $path = Join-Path $Stack.Dir "deploy-baseline.json"
+    if (-not (Test-Path $path)) { Write-Result "INFO" "despliegue: sin referencia (.\ai-context.ps1 baseline tras un despliegue autorizado)"; return }
+    $ref = Get-Content $path -Raw | ConvertFrom-Json
+    $now = Get-DeployFingerprint $Stack
+    $diffs = @()
+    foreach ($k in $now.Keys) {
+        $old = $ref.huella.$k
+        if ([string]$old -ne [string]$now[$k]) { $diffs += $k }
+    }
+    if ($diffs.Count -eq 0) { Write-Result "OK" "despliegue: coincide con la referencia del $($ref.creada)" }
+    else {
+        foreach ($k in $diffs) { Write-Result "WARN" "despliegue: '$k' cambio desde la referencia del $($ref.creada); si fue un cambio suyo, ejecute .\ai-context.ps1 baseline" }
+    }
+}
+
+# --------------------------------------------------------------------------- #
 # memory (Memory Engine de context)
 # --------------------------------------------------------------------------- #
 function Test-MemoryHealth {
@@ -768,6 +822,11 @@ function Test-MemoryHealth {
         Write-Result "FAIL" "memory: $($st.Json.approved_memories - $st.Json.approved_verified) memorias marcadas como aprobadas sin firma valida"
     }
     else { Write-Result "OK" "memory: $($st.Json.approved_verified) memorias aprobadas, todas con firma valida" }
+    $rc = $st.Json.recent_24h
+    if ($rc) {
+        $lvl = if (([int]$rc.approved + [int]$rc.revoked) -gt 0) { "WARN" } else { "OK" }
+        Write-Result $lvl "memory: ultimas 24 h: $($rc.approved) aprobadas, $($rc.rejected) rechazadas, $($rc.revoked) revocadas (revise que las esperaba)"
+    }
     $sl = Get-DockerOutput @("exec", $Stack.App, "/app/.venv/bin/python", "-m", "invalidation_engine", "stale")
     $sj = $null
     $parsed = $false
@@ -776,6 +835,18 @@ function Test-MemoryHealth {
     if ($sl.Code -ne 0 -or -not $parsed) { Write-Result "FAIL" "invalidation: no responde ($($sl.Lines -join ' '))" }
     elseif ($stale.Count -gt 0) { Write-Result "WARN" "invalidation: $($stale.Count) memorias aprobadas desactualizadas (.\ai-context.ps1 memory -Stale)" }
     else { Write-Result "OK" "invalidation: ninguna memoria aprobada desactualizada" }
+    $gs = Get-DockerOutput @("exec", $Stack.App, "/app/.venv/bin/python", "-m", "graph_engine", "stats")
+    $gj = $null
+    try { $gj = ($gs.Lines -join "`n") | ConvertFrom-Json } catch { }
+    if ($gs.Code -ne 0) { Write-Result "FAIL" "graph: no responde ($($gs.Lines -join ' '))" }
+    else {
+        $builds = @($gj | Where-Object { $_ })
+        $edges = ($builds | Measure-Object -Property edges -Sum).Sum
+        $detail = ($builds | ForEach-Object {
+            $used = if ($_.last_used_at) { Format-LedgerTime $_.last_used_at } else { "nunca" }
+            "$($_.project) ($($_.edges) aristas, usado $used)" }) -join "; "
+        Write-Result "INFO" "graph: $($builds.Count) grafos, $([int]$edges) aristas en total$(if ($detail) { ": $detail" })"
+    }
 }
 
 function Invoke-Memory {
@@ -785,6 +856,11 @@ function Invoke-Memory {
     $scripts = Join-Path $s.Dir "scripts"
     if ($Keygen) {
         & (Join-Path $scripts "memory-keygen.ps1") -Container $s.App -Rotate:$Rotate -NoPassword:$NoPassword
+        return
+    }
+    if ($Revoke) {
+        if ($Approve -or $Reject) { throw "Use -Revoke solo." }
+        & (Join-Path $scripts "memory-approve.ps1") -MemoryId $Revoke -Version $Version -Revoke -Note $Note -Container $s.App
         return
     }
     if ($Approve -or $Reject) {
@@ -850,4 +926,5 @@ switch ($Command) {
     }
     "ledger" { Invoke-Ledger }
     "memory" { Invoke-Memory }
+    "baseline" { Save-DeployBaseline }
 }

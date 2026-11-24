@@ -24,13 +24,19 @@ param(
     [string]$Container = "context-mcp",
     [string]$KeyDir,
     [switch]$Confirmed,
-    [string]$ExpectTitleB64
+    [string]$ExpectTitleB64,
+    # Fase 9: revocar la version aprobada vigente; -Note (o -NoteB64 desde el shim) es el motivo.
+    [switch]$Revoke,
+    [string]$Note,
+    [string]$NoteB64
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "memory-common.ps1")
 if (-not $KeyDir) { $KeyDir = $script:MemDefaultKeyDir }
-$decision = if ($Reject) { "rejected" } else { "approved" }
-$verb = if ($Reject) { "RECHAZAR" } else { "APROBAR" }
+if ($Reject -and $Revoke) { throw "Use -Reject o -Revoke, no ambos." }
+$decision = if ($Revoke) { "revoked" } elseif ($Reject) { "rejected" } else { "approved" }
+$verb = if ($Revoke) { "REVOCAR" } elseif ($Reject) { "RECHAZAR" } else { "APROBAR" }
+if ($NoteB64) { $Note = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($NoteB64)) }
 
 $cfg = Get-MemKeyConfig $KeyDir
 if (-not $cfg) { throw "No hay clave de aprobacion en $KeyDir. Ejecute memory-keygen.ps1." }
@@ -43,7 +49,11 @@ try {
     $s = Invoke-MemCli $Container $showArgs
     if ($s.Code -ne 0 -or -not $s.Json) { throw "No se pudo leer la propuesta: $($s.Raw)" }
     $p = $s.Json
-    if ($p.state -ne "proposed") { throw "La version $($p.version) esta en '$($p.state)'; solo se deciden propuestas." }
+    $expectedState = if ($Revoke) { "approved" } else { "proposed" }
+    if ($p.state -ne $expectedState) {
+        if ($Revoke) { throw "La version $($p.version) esta en '$($p.state)'; solo se revoca la version aprobada vigente." }
+        throw "La version $($p.version) esta en '$($p.state)'; solo se deciden propuestas."
+    }
     $hash = Get-MemSha256Hex ([Text.Encoding]::UTF8.GetBytes([string]$p.canonical))
     if ($hash -ne $p.content_hash -or -not $p.hash_ok) { throw "El hash del contenido no coincide. No se firma." }
     if ($p.active_key_id -ne $pub.key_id) { throw "La clave fijada en el servicio ($($p.active_key_id)) no es la suya ($($pub.key_id)). No se firma." }
@@ -75,11 +85,13 @@ try {
     }
 
     $now = Get-MemNowMs
-    $payload = [ordered]@{
+    $fields = [ordered]@{
         v = 1; decision = $decision; memory_id = $MemoryId; version = [int]$p.version
         content_hash = $hash; nonce = (New-MemNonce); issued_at = $now; expires_at = $now + 15 * 60 * 1000
         key_id = $pub.key_id
-    } | ConvertTo-Json -Compress
+    }
+    if ($Revoke -and $Note) { $fields["reason"] = $Note }
+    $payload = $fields | ConvertTo-Json -Compress
     if (-not $Confirmed) { Write-Host "Windows pedira la contrasena de la clave si esta protegida." }
     $sig = Invoke-MemSign $key $payload
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($payload))

@@ -63,6 +63,8 @@ Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 .\ai-context.ps1 ledger  [-State <estado>] [-All] [-Limit 50]
 .\ai-context.ps1 ledger  -Operation <id> [-Resolve succeeded|failed|abandoned -Note "<texto>"]
 .\ai-context.ps1 memory  [-Show <id>] [-Approve <id> | -Reject <id>] [-Version n] [-Keygen [-Rotate] [-NoPassword]] [-Stale]
+.\ai-context.ps1 memory  -Revoke <id> -Note "<motivo>"
+.\ai-context.ps1 baseline
 ```
 
 - `start` se niega si un contenedor con el mismo nombre pertenece a otro proyecto Compose.
@@ -111,7 +113,15 @@ y modelo de amenazas en `docs/fase4-plan.md`). Tools: `memory_propose_tool`, `me
   `/run/ai-context`. El servicio verifica con la clave fijada en la base, no con el archivo.
 - `doctor` da FAIL si no coinciden la clave montada, la fijada y la privada del usuario, si la
   auditoría encadenada está rota o si hay memorias aprobadas sin firma válida.
-- Riesgo aceptado: quien tenga acceso a Docker puede alterar el despliegue (decisión D3).
+- Revocar (Fase 9): `-Revoke <id> -Note "<motivo>"` (o `memory_approve_tool` con
+  `decision="revoked"` y `reason` desde el chat) retira la versión aprobada vigente con una firma; la
+  memoria deja de devolverse. Para recuperarla, proponer y aprobar una versión nueva.
+- `doctor` y el contexto de inicio de Claude Code avisan de las aprobaciones, rechazos y revocaciones
+  de las últimas 24 h: con la clave sin contraseña, una firma no esperada debe verse.
+- Riesgo aceptado: quien tenga acceso a Docker puede alterar el despliegue (decisión D3). Para
+  detectarlo: `.\ai-context.ps1 baseline` tras cada despliegue autorizado; `doctor` avisa de cualquier
+  cambio en la imagen, `compose.yml`, `Dockerfile`, `users.acl`, la clave pública montada o la
+  seguridad del contenedor (`context\deploy-baseline.json`, fuera de git).
 
 ### Invalidation Engine (Fase 5)
 
@@ -119,6 +129,9 @@ Detecta memorias desactualizadas por cambios en el código (diseño en `docs/fas
 
 - Al proponer, cada evidencia se liga al `sha256` que su archivo tiene en el índice del proyecto
   (queda dentro del contenido firmado). Una ruta que no está en el índice se rechaza.
+- Con `lines` (Fase 9), se ligan además los fragmentos del índice que cubren esas líneas
+  (`evidence.chunks`): la memoria solo pasa a `stale` si cambia alguno de ellos, aunque cambie otra
+  parte del archivo o el fragmento se mueva. Sin `lines`, cuenta el archivo completo.
 - Frescura: `fresh`, `stale` (un archivo ligado cambió o ya no está), `unknown` (índice no
   disponible) o `unbound` (sin evidencias). `memory_search_tool` oculta las `stale` salvo
   `include_stale=true` e informa cuántas ocultó (`stale_hidden`).
@@ -144,6 +157,16 @@ Relaciones del código y análisis de impacto (diseño y medición en `docs/fase
   (`repoctx:graph:v1:<proyecto>:<build>:in:<nodo>`) acelera el impacto y, si falla, se usa SQLite. La ACL
   de `repoctx` incluye `~repoctx:graph:v1:*` (`context\scripts\valkey-acl.ps1`, aplicado con `ACL LOAD`).
 - Medición: `context\eval\graph_eval.py` con `context\eval\graph-cases.json` (75 casos conocidos).
+- Limpieza (Fase 9): cada 6 h el servicio borra el grafo (SQLite y Valkey) de proyectos deshabilitados,
+  fuera del registro o sin consultar en `REPO_CONTEXT_GRAPH_MAX_AGE_DAYS` días (30 por defecto).
+  `doctor` lista los grafos y su último uso. CLI: `python -m graph_engine stats|prune`.
+
+### Estado en una llamada (Fase 9)
+
+`ai_context_status_tool` devuelve propuestas pendientes, memorias aprobadas `stale`, operaciones del
+ledger que necesitan atención, aprobaciones y revocaciones de 24 h y estado del grafo. La usa el hook
+`SessionStart`, que habla con el servicio con un cliente MCP mínimo de la biblioteca estándar (sin el
+SDK `mcp`): el inicio de sesión tarda unos 1,5 s.
 
 ### Restauración
 
