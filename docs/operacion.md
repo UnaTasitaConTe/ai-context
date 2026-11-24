@@ -1,7 +1,7 @@
 # Operación de IA Context
 
-Estado tras la Fase 5 (2026-11-23: persistencia SQLite, Execution Ledger, Memory Engine e
-Invalidation Engine en `context`). Para el diseño y las decisiones de
+Estado tras la Fase 6 (2026-11-23: persistencia SQLite, Execution Ledger, Memory Engine,
+Invalidation Engine y Graph Engine en `context`; integración con Claude Code y Kiro). Para el diseño y las decisiones de
 arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase0-baseline.md`.
 
 ## Estructura
@@ -15,6 +15,8 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 │   ├── execution_ledger/   Execution Ledger (Fase 3)
 │   ├── memory_engine/      Memory Engine (Fase 4)
 │   ├── invalidation_engine/ Invalidation Engine (Fase 5)
+│   ├── graph_engine/       Graph Engine (Fase 6)
+│   ├── kiro/               Hooks y steering de Kiro versionados (Fase 7)
 │   ├── migrations/         Migraciones SQLite NNNN_<nombre>.sql
 │   ├── Dockerfile  compose.yml  pyproject.toml  uv.lock
 │   ├── scripts/            index-*, register-project, discover-projects, valkey-acl
@@ -125,6 +127,22 @@ Detecta memorias desactualizadas por cambios en el código (diseño en `docs/fas
 - `memory -Stale` lista las aprobadas desactualizadas con el archivo y los hashes; `doctor` da WARN
   si hay alguna. Revalidar es proponer una versión nueva y aprobarla.
 - CLI: `docker exec context-mcp /app/.venv/bin/python -m invalidation_engine stale|sweep|events`.
+
+### Graph Engine (Fase 6)
+
+Relaciones del código y análisis de impacto (diseño y medición en `docs/fase6-plan.md`).
+
+- Tools: `graph_impact_tool` (qué depende de un tipo o archivo, hasta 4 niveles), `graph_neighbors_tool`
+  (aristas directas) y `graph_status_tool` (estado; `build=true` lo construye ahora).
+- Se deriva de los fragmentos del índice (C#, TypeScript y GraphQL) y se construye bajo demanda: la primera
+  consulta de un proyecto y de nuevo cuando cambia su `index_version` (unos 5 s en un proyecto de 5.000
+  archivos). Es aproximado (regex): cada arista trae ruta, línea, `sha256` y confianza (`high`/`low`).
+- Aristas: `declares`, `inherits`, `implements`, `handles` (MediatR), `uses`, `tests`, `imports` (TS) y
+  `resolves` (GraphQL → C#, heurística, siempre `low`).
+- SQLite (`graph_node`, `graph_edge`, `graph_build`) es la fuente de verdad; la proyección en Valkey
+  (`repoctx:graph:v1:<proyecto>:<build>:in:<nodo>`) acelera el impacto y, si falla, se usa SQLite. La ACL
+  de `repoctx` incluye `~repoctx:graph:v1:*` (`context\scripts\valkey-acl.ps1`, aplicado con `ACL LOAD`).
+- Medición: `context\eval\graph_eval.py` con `context\eval\graph-cases.json` (75 casos conocidos).
 
 ### Restauración
 

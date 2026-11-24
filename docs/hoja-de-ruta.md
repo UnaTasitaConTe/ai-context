@@ -32,7 +32,7 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | 3. Execution Ledger                                                  | Hecha (2026-11-23), ver `fase3-plan.md` |
 | 4. Memory Engine                                                     | Hecha (2026-11-23), ver `fase4-plan.md` |
 | 5. Invalidation Engine                                               | Hecha (2026-11-23), ver `fase5-plan.md` |
-| 6. Graph Engine                                                      | Pospuesta: se adelantan 7 y 8         |
+| 6. Graph Engine                                                      | Hecha (2026-11-23), ver `fase6-plan.md` |
 | 7. Integración con Kiro                                              | Hecha (2026-11-23), ver `fase7-plan.md` |
 | 8. Integración con Claude Code                                       | Hecha (2026-11-23), ver `fase8-plan.md` |
 
@@ -228,8 +228,8 @@ git log --oneline -n 8                 # dónde terminó el trabajo
 .\ai-context.ps1 status
 ```
 
-Después: pedir autorización para la Fase 6 (Graph Engine); las Fases 1 a 5, 7 y 8 están cerradas
-(detalle en `docs/fase2-plan.md` a `docs/fase5-plan.md`, `docs/fase7-plan.md` y `docs/fase8-plan.md`). Documentación relacionada:
+Todas las fases (1 a 8) están cerradas; detalle en `docs/fase2-plan.md` a `docs/fase8-plan.md`. Quedan
+los pendientes menores de la sección 3.3 y las limitaciones documentadas en cada plan. Documentación relacionada:
 `docs/operacion.md` (comandos y reversión), `docs/fase0-baseline.md` (línea base) y `docs/rules.md`
 (PBI de arquitectura de referencia).
 

@@ -1,0 +1,452 @@
+[
+ {
+  "type": "handles",
+  "src": "ValidateBanksByHomologatedCodesQueryHandler",
+  "dst": "ValidateBanksByHomologatedCodesQuery",
+  "path": "src/Modules/Treasury/Application/Issuers/ValidateBanksByHomologatedCodesQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetPlanFundByAlternativeIdQueryHandler",
+  "dst": "GetPlanFundByAlternativeIdQuery",
+  "path": "src/Modules/Products/Application/PlanFunds/GetPlanFund/GetPlanFundByAlternativeIdQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "StartStatementsGlueOrchestrationCommandHandler",
+  "dst": "StartStatementsGlueOrchestrationCommand",
+  "path": "src/Modules/Reports/Application/Statements/StatementsOrquestration/Commands/StartGlue/StartStatementsGlueOrchestrationCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "SimulateWithdrawalsControlQueryHandler",
+  "dst": "SimulateWithdrawalsControlQuery",
+  "path": "src/Modules/Operations/Application/WithdrawalsControl/SimulateWithdrawalsControl/SimulateWithdrawalsControlQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "DeleteExitTransferFileCommandHandler",
+  "dst": "DeleteExitTransferFileCommand",
+  "path": "src/Modules/Closing/Application/Restore/Commands/DeleteExitTransferFile/DeleteExitTransferFileCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetAllReturnsQueryHandler",
+  "dst": "GetAllReturnsQuery",
+  "path": "src/Modules/Closing/Application/Yields/GetAllReturnsQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "CreateTrustsCommandHandler",
+  "dst": "CreateTrustsCommand",
+  "path": "src/Modules/Trusts/Application/Trusts/CreateTrusts/CreateTrustsCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "FundingAllocationValidationQueryHandler",
+  "dst": "FundingAllocationValidationQuery",
+  "path": "src/Modules/Products/Application/FundingAllocationValidation/FundingAllocationValidationQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "UpdateActivateCommandHandler",
+  "dst": "UpdateActivateCommand",
+  "path": "src/Modules/Associate/Application/Activates/UpdateActivate/UpdateActivateCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetConfigurationParametersQueryHandler",
+  "dst": "GetConfigurationParametersQuery",
+  "path": "src/Modules/Products/Application/ConfigurationParameters/GetConfigurationParameters/GetConfigurationParametersQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetDebitNoteCausesQueryHandler",
+  "dst": "GetDebitNoteCausesQuery",
+  "path": "src/Modules/Operations/Application/ConfigurationParameters/GetDebitNoteCausesQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "ProcessPendingContributionsCommandHandler",
+  "dst": "ProcessPendingContributionsCommand",
+  "path": "src/Modules/Operations/Application/Contributions/ProcessPendingContributions/ProcessPendingContributionsCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetConfigurationParameterMetadataValueByNameQueryHandler",
+  "dst": "GetConfigurationParameterMetadataValueByNameQuery",
+  "path": "src/Modules/Treasury/Application/ConfigurationParameters/GetConfigurationParameterMetadataValueByNameQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetAlternativePortfoliosQueryHandler",
+  "dst": "GetAlternativePortfoliosQuery",
+  "path": "src/Modules/Configuracion/Application/AlternativePortfolios/GetAlternativePortfolios/GetAlternativePortfoliosQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetConceptsQueryHandler",
+  "dst": "GetConceptsQuery",
+  "path": "src/Modules/Accounting/Application/Concept/GetConcepts/GetConceptsQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "UpdateTreasuryCommandHandler",
+  "dst": "UpdateTreasuryCommand",
+  "path": "src/Modules/Accounting/Application/Treasuries/UpdateTreasury/UpdateTreasuryCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetConfigurationParametersQueryHandler",
+  "dst": "GetConfigurationParametersQuery",
+  "path": "src/Modules/Associate/Application/ConfigurationParameters/GetConfigurationParameters/GetConfigurationParametersQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "ProcessIncomingTransferCommandHandler",
+  "dst": "ProcessIncomingTransferCommand",
+  "path": "src/Modules/Operations/Application/IncomingTransfers/ProcessIncomingTransfer/ProcessIncomingTransferCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "StatementsOrquestrationCommandHandler",
+  "dst": "StatementsOrquestrationCommand",
+  "path": "src/Modules/Reports/Application/Statements/StatementsOrquestration/Commands/Orchestration/StatementsOrquestrationCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetConfigurationParametersByTypeQueryHandler",
+  "dst": "GetConfigurationParametersByTypeQuery",
+  "path": "src/Modules/Customers/Application/ConfigurationParameters/GetByType/GetConfigurationParametersByTypeQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetAccountTypesQueryHandler",
+  "dst": "GetAccountTypesQuery",
+  "path": "src/Modules/Treasury/Application/ConfigurationParameters/AccountTypes/GetAccountTypesQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "UpdatePensionRequirementCommandHandler",
+  "dst": "UpdatePensionRequirementCommand",
+  "path": "src/Modules/Associate/Application/PensionRequirements/UpdatePensionRequirement/UpdatePensionRequirementCommandHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetFvpUsersQueryHandler",
+  "dst": "GetFvpUsersQuery",
+  "path": "src/Modules/Security/Application/FvpUsers/GetFvpUsersQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "TrustInfoByOperationQueryHandler",
+  "dst": "TrustInfoByOperationQuery",
+  "path": "src/Modules/Trusts/Application/TrustInfo/TrustInfoByOperationQueryHandler.cs"
+ },
+ {
+  "type": "handles",
+  "src": "GetAccountingOperationsPassiveTransactionHandler",
+  "dst": "GetAccountingOperationsPassiveTransactionQuery",
+  "path": "src/Modules/Accounting/Application/PassiveTransaction/GetAccountingOperationsPassiveTransaction/GetAccountingOperationsPassiveTransactionHandler.cs"
+ },
+ {
+  "type": "implements",
+  "src": "PortfolioRepository",
+  "dst": "IPortfolioRepository",
+  "path": "src/Modules/Configuracion/Infrastructure/Portfolios/PortfolioRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "AuxiliaryInformationRepository",
+  "dst": "IAuxiliaryInformationRepository",
+  "path": "src/Modules/Operations/Infrastructure/AuxiliaryInformations/AuxiliaryInformationRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "OriginRepository",
+  "dst": "IOriginRepository",
+  "path": "src/Modules/Operations/Infrastructure/Origins/OriginRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "PensionFundRepository",
+  "dst": "IPensionFundRepository",
+  "path": "src/Modules/Products/Infrastructure/PensionFunds/PensionFundRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "MunicipalityRepository",
+  "dst": "IMunicipalityRepository",
+  "path": "src/Modules/Customers/Infrastructure/Municipalities/MunicipalityRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ConfigurationParameterRepository",
+  "dst": "IConfigurationParameterRepository",
+  "path": "src/Modules/Accounting/Infrastructure/ConfigurationParameters/ConfigurationParameterRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ConsecutiveRepository",
+  "dst": "IConsecutiveRepository",
+  "path": "src/Modules/Accounting/Infrastructure/Consecutives/ConsecutiveRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "HistoricalExtractRepository",
+  "dst": "IHistoricalExtractRepository",
+  "path": "src/Modules/Reports/Infrastructure/LoadingInfo/HistoricalExtracts/HistoricalExtractRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "PortfolioCommissionRepository",
+  "dst": "IPortfolioCommissionRepository",
+  "path": "src/Modules/Configuracion/Infrastructure/Portfolios/PortfolioCommissionRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ConsecutiveFileRepository",
+  "dst": "IConsecutiveFileRepository",
+  "path": "src/Modules/Accounting/Infrastructure/ConsecutiveFiles/ConsecutiveFileRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "PaymentHistoryRepository",
+  "dst": "IPaymentHistoryRepository",
+  "path": "src/Modules/Operations/Infrastructure/PaymentHistories/PaymentHistoryRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "TypeErrorsRepository",
+  "dst": "ITypeErrorsRepository",
+  "path": "src/Modules/Reports/Infrastructure/TypeErrors/TypeErrorsRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "UserPermissionRepository",
+  "dst": "IUserPermissionRepository",
+  "path": "src/Modules/Security/Infrastructure/UserPermissions/UserPermissionRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ClosingSheetReadRepository",
+  "dst": "IClosingSheetReadRepository",
+  "path": "src/Modules/Reports/Infrastructure/LoadingInfo/Closing/ClosingSheetReadRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "AccumulatedWithholdingRepository",
+  "dst": "IAccumulatedWithholdingRepository",
+  "path": "src/Modules/Products/Infrastructure/AccumulatedWithholdings/AccumulatedWithholdingRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ConfigurationParameterRepository",
+  "dst": "IConfigurationParameterRepository",
+  "path": "src/Modules/Configuracion/Infrastructure/ConfigurationParameters/ConfigurationParameterRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "YieldRepository",
+  "dst": "IYieldRepository",
+  "path": "src/Modules/Closing/Infrastructure/Yields/YieldRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ValidacionesExtractosRepository",
+  "dst": "IValidacionesExtractosRepository",
+  "path": "src/Modules/Reports/Infrastructure/ValidacionesExtractos/ValidacionesExtractosRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "DocumentosRepository",
+  "dst": "IDocumentosRepository",
+  "path": "src/Modules/Reports/Infrastructure/Documentos/DocumentosRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ProgrammedWithdrawalRequestRepository",
+  "dst": "IProgrammedWithdrawalRequestRepository",
+  "path": "src/Modules/Operations/Infrastructure/ProgrammedWithdrawalRequests/ProgrammedWithdrawalRequestRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "AlternativePortfolioRepository",
+  "dst": "IAlternativePortfolioRepository",
+  "path": "src/Modules/Products/Infrastructure/AlternativePortfolios/AlternativePortfolioRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ClosingExecutionRepository",
+  "dst": "IClosingExecutionRepository",
+  "path": "src/Modules/Closing/Infrastructure/ClosingExecutions/ClosingExecutionRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ReportHealthRepository",
+  "dst": "IReportHealthRepository",
+  "path": "src/Modules/Reports/Infrastructure/Health/ReportHealthRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "EntityRepository",
+  "dst": "IEntityRepository",
+  "path": "src/Modules/Products/Infrastructure/Entities/EntityRepository.cs"
+ },
+ {
+  "type": "implements",
+  "src": "ConfigurationParameterRepository",
+  "dst": "IConfigurationParameterRepository",
+  "path": "src/Modules/Trusts/Infrastructure/ConfigurationParameters/ConfigurationParameterRepository.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "ProgrammedWithdrawalRequest",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/ProgrammedWithdrawalRequests/ProgrammedWithdrawalRequest.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "PaymentHistory",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/PaymentHistories/PaymentHistory.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "ConfigurationParameter",
+  "dst": "Entity",
+  "path": "src/Modules/Products/Domain/ConfigurationParameters/ConfigurationParameter.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "FvpTransferFilter",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/FvpTransfers/FvpTransferFilter.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "TechnicalSheet",
+  "dst": "Entity",
+  "path": "src/Modules/Products/Domain/TechnicalSheets/TechnicalSheet.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "ProductSheet",
+  "dst": "Entity",
+  "path": "src/Modules/Reports/Domain/LoadingInfo/Products/ProductSheet.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "TemporaryAuxiliaryInformation",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/TemporaryAuxiliaryInformations/TemporaryAuxiliaryInformation.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Origin",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/Origins/Origin.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Consecutive",
+  "dst": "Entity",
+  "path": "src/Modules/Accounting/Domain/Consecutives/Consecutive.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Objective",
+  "dst": "Entity",
+  "path": "src/Modules/Products/Domain/Objectives/Objective.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Commission",
+  "dst": "Entity",
+  "path": "src/Modules/Products/Domain/Commissions/Commission.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "MovementSheet",
+  "dst": "Entity",
+  "path": "src/Modules/Reports/Domain/LoadingInfo/Movements/MovementSheet.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "ReclassificationHistory",
+  "dst": "Entity",
+  "path": "src/Modules/Trusts/Domain/Trusts/ReclassificationHistory.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "EconomicActivity",
+  "dst": "Entity",
+  "path": "src/Modules/Customers/Domain/EconomicActivities/EconomicActivity.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Check",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/Checks/Check.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Channel",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/Channels/Channel.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "ProfitLoss",
+  "dst": "Entity",
+  "path": "src/Modules/Closing/Domain/ProfitLosses/ProfitLoss.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "PassiveTransaction",
+  "dst": "Entity",
+  "path": "src/Modules/Accounting/Domain/PassiveTransactions/PassiveTransaction.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "DafProgramming",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/DafProgrammings/DafProgramming.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "BankAccount",
+  "dst": "Entity",
+  "path": "src/Modules/Treasury/Domain/BankAccounts/BankAccount.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Alternative",
+  "dst": "Entity",
+  "path": "src/Modules/Products/Domain/Alternatives/Alternative.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "PortfolioCommission",
+  "dst": "Entity",
+  "path": "src/Modules/Configuracion/Domain/Portfolios/PortfolioCommission.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "Municipality",
+  "dst": "Entity",
+  "path": "src/Modules/Customers/Domain/Municipalities/Municipality.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "AccountingAccount",
+  "dst": "Entity",
+  "path": "src/Modules/Accounting/Domain/AccountingAccounts/AccountingAccount.cs"
+ },
+ {
+  "type": "inherits",
+  "src": "TemporaryClientOperation",
+  "dst": "Entity",
+  "path": "src/Modules/Operations/Domain/TemporaryClientOperations/TemporaryClientOperation.cs"
+ }
+]

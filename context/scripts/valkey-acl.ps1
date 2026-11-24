@@ -12,7 +12,11 @@
     compose.yml monta el archivo (--aclfile). Para aplicar un cambio sin reiniciar:
     ACL LOAD con el usuario default; si se recrea el contenedor, ..\ai-context.ps1 start.
 #>
-param([string]$Prefix = "repoctx:v1")
+param(
+    [string]$Prefix = "repoctx:v1",
+    # Fase 6 (Graph Engine): proyeccion del grafo. Solo el patron de claves, sin comandos nuevos.
+    [string[]]$ExtraPatterns = @("repoctx:graph:v1:*")
+)
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $envFile = Join-Path $root ".env"
@@ -55,7 +59,7 @@ $dir = Join-Path $root "valkey"
 New-Item -ItemType Directory -Force $dir | Out-Null
 $lines = @(
     "user default on #$(Get-Sha256Hex $defaultPw) ~* &* +@all",
-    "user repoctx on #$(Get-Sha256Hex $mcpPw) ~${Prefix}:* resetchannels -@all $commands"
+    "user repoctx on #$(Get-Sha256Hex $mcpPw) ~${Prefix}:* $(($ExtraPatterns | ForEach-Object { "~$_" }) -join ' ') resetchannels -@all $commands"
 )
 [IO.File]::WriteAllText((Join-Path $dir "users.acl"), (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
 Write-Host "Generado valkey/users.acl (solo hashes). Usuarios: default, repoctx."

@@ -14,6 +14,7 @@ COPY shared ./shared
 COPY execution_ledger ./execution_ledger
 COPY memory_engine ./memory_engine
 COPY invalidation_engine ./invalidation_engine
+COPY graph_engine ./graph_engine
 COPY migrations ./migrations
 RUN uv sync --frozen --no-dev
 

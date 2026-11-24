@@ -96,6 +96,8 @@ $Stacks = [ordered]@{
         OtherPrefix = "pgmcp:v1:"
         EnvKeys     = @("VALKEY_PASSWORD", "VALKEY_MCP_PASSWORD", "VALKEY_URL", "REPO_CONTEXT_AUTH_TOKEN")
         Files       = @("compose.yml", ".env", "valkey\users.acl", "projects.json")
+        # Prefijos adicionales permitidos a AclUser (Fase 6: proyeccion del grafo).
+        ExtraPrefixes = @("repoctx:graph:v1:")
         # Base SQLite del servicio (Fase 2): volumen externo y ruta dentro del contenedor.
         DataVolume  = "context_sqlite_data"
         DataDir     = "/var/lib/ai-context"
@@ -628,6 +630,11 @@ function Invoke-Doctor {
 
         $own = (Invoke-ValkeyCli $s "ACL DRYRUN $($s.AclUser) SET $($s.OwnPrefix)doctor 1") -join ""
         if ($own -eq "OK") { Write-Result "OK" "ACL: $($s.AclUser) puede usar $($s.OwnPrefix)*" } else { Write-Result "FAIL" "ACL: $($s.AclUser) no puede usar $($s.OwnPrefix)*" }
+        foreach ($extra in @($s.ExtraPrefixes | Where-Object { $_ })) {
+            $ok = (Invoke-ValkeyCli $s "ACL DRYRUN $($s.AclUser) SADD $($extra)doctor x") -join ""
+            if ($ok -eq "OK") { Write-Result "OK" "ACL: $($s.AclUser) puede usar $($extra)*" }
+            else { Write-Result "FAIL" "ACL: $($s.AclUser) no puede usar $($extra)* (regenere con scripts\valkey-acl.ps1 y ACL LOAD)" }
+        }
         foreach ($probe in @("SET $($s.OtherPrefix)doctor 1", "FLUSHALL", "CONFIG GET save", "KEYS '*'")) {
             $r = (Invoke-ValkeyCli $s "ACL DRYRUN $($s.AclUser) $probe") -join ""
             if ($r -eq "OK") { Write-Result "FAIL" "ACL: $($s.AclUser) NO deberia poder ejecutar '$probe'" }

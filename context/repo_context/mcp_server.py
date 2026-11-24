@@ -513,6 +513,103 @@ def _with_freshness(memories: list[dict]) -> list[dict]:
     return memories
 
 
+# --------------------------------------------------------------------------- #
+# Graph Engine (Fase 6): grafo de relaciones y análisis de impacto
+# --------------------------------------------------------------------------- #
+_GRAPH = None
+_GRAPH_LOCK = threading.Lock()
+
+
+def _graph():
+    global _GRAPH
+    from shared import config as shared_config
+    if not shared_config.DB_PATH:
+        return None
+    with _GRAPH_LOCK:
+        if _GRAPH is None:
+            from graph_engine import GraphEngine
+            from .graph_source import ValkeyGraphProjection, ValkeyGraphSource
+            _GRAPH = GraphEngine(source=ValkeyGraphSource(), projection=ValkeyGraphProjection())
+    return _GRAPH
+
+
+def _graph_call(workspace, checks, fn):
+    for name, value, limit in [("workspace", workspace, _MAX_ARG_CHARS), *checks]:
+        err = _check_str(name, value, limit)
+        if err:
+            return _bad_arg(err)
+    root, info = _active_project(workspace)
+    if root is None:
+        return info
+    project = info["project"]["id"]
+    engine = _graph()
+    if engine is None:
+        return {"project": project, "status": "unavailable",
+                "message": "El Graph Engine solo está disponible en el servicio permanente."}
+    from graph_engine import APPROX_NOTICE, GraphError
+    try:
+        out = fn(engine, project)
+    except GraphError as exc:
+        return {"project": project, "status": "error", "code": exc.code, "message": exc.message}
+    return {"project": project, "status": "ok", "notice": APPROX_NOTICE, **out}
+
+
+def _edge_types_arg(edge_types):
+    if edge_types is None:
+        return None, None
+    if not isinstance(edge_types, list) or not all(isinstance(t, str) and len(t) <= 20 for t in edge_types):
+        return None, _bad_arg("'edge_types' debe ser una lista de tipos de arista.")
+    return edge_types, None
+
+
+@mcp.tool()
+@instrumented("graph_impact_tool")
+def graph_impact_tool(target: str, depth: int = 2, include_low: bool = False,
+                      edge_types: list[str] | None = None, limit: int = 100,
+                      workspace: str | None = None) -> dict:
+    """Análisis de impacto: qué depende de `target` (nombre de tipo, nombre calificado o
+    ruta de archivo), siguiendo aristas entrantes hasta `depth` niveles (1 a 4).
+
+    Tipos de arista: handles (handler → comando/consulta), implements, inherits, uses,
+    tests, imports (TypeScript) y resolves (GraphQL → C#, heurística). Cada dependiente
+    trae la arista que lo une, con ruta y línea como evidencia. Por defecto se omiten las
+    aristas de confianza `low` (ambiguas); `include_low=true` las incluye. El grafo es
+    aproximado (regex): confirme en el código.
+    """
+    types, err = _edge_types_arg(edge_types)
+    if err:
+        return err
+    return _graph_call(workspace, [("target", target, 300)], lambda g, p: g.impact(
+        p, target, depth=_clamp(depth, 1, 4), include_low=include_low, edge_types=types,
+        limit=_clamp(limit, 1, 300)))
+
+
+@mcp.tool()
+@instrumented("graph_neighbors_tool")
+def graph_neighbors_tool(target: str, direction: str = "both", edge_types: list[str] | None = None,
+                         include_low: bool = True, limit: int = 100, workspace: str | None = None) -> dict:
+    """Aristas directas de un tipo o archivo: entrantes (`in`), salientes (`out`) o ambas,
+    con su evidencia (ruta y línea) y confianza."""
+    types, err = _edge_types_arg(edge_types)
+    if err:
+        return err
+    return _graph_call(workspace, [("target", target, 300), ("direction", direction, 8)],
+                       lambda g, p: g.neighbors(p, target, direction=direction, edge_types=types,
+                                                include_low=include_low, limit=_clamp(limit, 1, 300)))
+
+
+@mcp.tool()
+@instrumented("graph_status_tool")
+def graph_status_tool(build: bool = False, workspace: str | None = None) -> dict:
+    """Estado del grafo del proyecto: si está construido, para qué index_version, conteos y
+    si está desactualizado. Con `build=true` lo construye o actualiza ahora."""
+    def fn(g, p):
+        if build:
+            g.ensure_built(p)
+        return g.status(p)
+    return _graph_call(workspace, [], fn)
+
+
 def _invalidation_sweeper(stop: threading.Event) -> None:
     """Reevalúa la frescura cuando cambia el index_version de un proyecto (cada 30 s)."""
     while not stop.is_set():
