@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from repo_context import mcp_server
+from repo_context.server import common, engines
 from shared import config as shared_config
 from shared import db
 
@@ -14,12 +15,12 @@ def servicio(tmp_path, monkeypatch):
     path = tmp_path / "context.db"
     db.init(path)
     monkeypatch.setattr(shared_config, "DB_PATH", str(path))
-    monkeypatch.setattr(mcp_server, "_MEMORY", None)
-    monkeypatch.setattr(mcp_server, "_active_project",
+    monkeypatch.setattr(engines, "_MEMORY", None)
+    monkeypatch.setattr(common, "active_project",
                         lambda ws=None: (Path("C:/REPOSITORIOS/p1"),
                                          {"status": "active", "project": {"id": "p1"}}))
     yield
-    mcp_server._MEMORY = None
+    engines._MEMORY = None
 
 
 def test_no_existe_tool_de_aprobacion():
@@ -53,5 +54,5 @@ def test_errores_de_contrato(servicio):
 
 def test_sin_base_no_esta_disponible(servicio, monkeypatch):
     monkeypatch.setattr(shared_config, "DB_PATH", None)
-    monkeypatch.setattr(mcp_server, "_MEMORY", None)
+    monkeypatch.setattr(engines, "_MEMORY", None)
     assert mcp_server.memory_search_tool("x")["status"] == "unavailable"

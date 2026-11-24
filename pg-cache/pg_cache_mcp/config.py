@@ -78,3 +78,8 @@ EMBED_CACHE = os.getenv("PG_MCP_EMBED_CACHE", str(_ROOT / ".cache" / "fastembed"
 EMBED_COLUMNS_PER_CHUNK = int(os.getenv("PG_MCP_EMBED_COLUMNS_PER_CHUNK", "25"))
 # Precarga el modelo al arrancar el servicio permanente (evita el cold-start).
 EMBED_WARM_ON_START = os.getenv("PG_MCP_EMBED_WARM_ON_START", "true").lower() in ("1", "true", "yes")
+# Fase 10: hilos de ONNX (por defecto usaba todos los núcleos: 40 hilos para un modelo
+# pequeño) y descarga del modelo tras N minutos sin uso (~570 MB; recargarlo tarda ~3 s).
+# 0 = no descargar nunca.
+EMBED_THREADS = int(os.getenv("PG_MCP_EMBED_THREADS", "2"))
+EMBED_IDLE_MINUTES = int(os.getenv("PG_MCP_EMBED_IDLE_MINUTES", "30"))

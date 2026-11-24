@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import config
-from .core import EXCLUDED_DIRS, EXTENSIONS, EXTENSIONLESS_FILES
+from .paths import EXCLUDED_DIRS, EXTENSIONS, EXTENSIONLESS_FILES
 
 _HOME = Path(__file__).resolve().parents[1]
 _QUEUE = _HOME / ".cache" / "format-queue"

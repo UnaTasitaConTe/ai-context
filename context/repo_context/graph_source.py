@@ -1,7 +1,7 @@
 """Adaptadores de Valkey para el Graph Engine (Fase 6).
 
 - `ValkeyGraphSource`: texto de los archivos de un proyecto, reconstruido a partir de los
-  fragmentos que guarda `core._index_locked` (no lee el disco: el servicio no monta los repos).
+  fragmentos que guarda `indexer._index_locked` (no lee el disco: el servicio no monta los repos).
 - `ValkeyGraphProjection`: aristas entrantes por nodo bajo `repoctx:graph:v1:<proyecto>:<build>:in:<nodo>`,
   con el puntero `repoctx:graph:v1:<proyecto>:current`. Requiere el patrón `~repoctx:graph:v1:*` en
   la ACL de `repoctx`; usa solo comandos ya permitidos (SADD, SMEMBERS, SET, GET, SCAN, DEL).

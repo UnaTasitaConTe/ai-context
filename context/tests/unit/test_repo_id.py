@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from repo_context import core
+from repo_context import paths as core
 
 DOMINIOS = ("ledger", "memory", "graph", "invalidation")
 RAIZ_X = r"C:\REPOSITORIOS\X"
@@ -28,7 +28,7 @@ def test_repo_id_distingue_raices():
 
 
 def test_canonical_root_normaliza_separadores():
-    assert core._canonical_root("C:/X/y") == "C:\\X\\y"
+    assert core.canonical_root("C:/X/y") == "C:\\X\\y"
 
 
 def test_path_hash_ignora_mayusculas_y_tiene_24():

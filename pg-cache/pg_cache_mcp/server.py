@@ -169,6 +169,8 @@ def main():
     import uvicorn
     if config.EMBED_WARM_ON_START:
         threading.Thread(target=semantic.warm, name="embed-warm", daemon=True).start()
+    if config.EMBED_IDLE_MINUTES > 0:
+        threading.Thread(target=semantic.idle_unloader, name="embed-unloader", daemon=True).start()
     app = BearerAuthMiddleware(mcp.streamable_http_app(), config.AUTH_TOKEN)
     uvicorn.run(app, host=config.HTTP_HOST, port=config.HTTP_PORT, log_level="info")
 

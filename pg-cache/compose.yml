@@ -17,7 +17,14 @@ services:
         "yes",
         "--aclfile",
         "/etc/valkey/users.acl",
+        # Fase 10: tope de datos (hoy unos 7 MB) sin desalojo.
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "noeviction",
       ]
+    mem_limit: 384m
+    cpus: 0.5
     volumes:
       - valkey_data:/data
       - ./valkey/users.acl:/etc/valkey/users.acl:ro
@@ -40,8 +47,8 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:8849:8849"
+    # Sin puertos publicados (Fase 10): el stack gateway (nginx) publica 127.0.0.1:8849
+    # y alcanza este servicio por la red pg-cache_default.
     # Los tuneles a PostgreSQL escuchan en 127.0.0.1 del host: el contenedor los
     # alcanza por host.docker.internal (el DSN se reescribe automaticamente).
     extra_hosts:
@@ -65,8 +72,9 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    # Modelo ONNX en memoria (~0,5 GB en uso).
-    mem_limit: 1536m
+    # Modelo ONNX en memoria (~0,6 GB en uso); se descarga tras 30 min sin uso (Fase 10).
+    mem_limit: 1g
+    cpus: 2.0
     healthcheck:
       test:
         [
@@ -75,7 +83,8 @@ services:
           "-c",
           "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8849/healthz', timeout=3).status == 200 else 1)",
         ]
-      interval: 15s
+      # Cada comprobacion arranca un python: 30 s basta.
+      interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s

@@ -1,6 +1,6 @@
 import pytest
 
-from repo_context.core import safe_text
+from repo_context.indexer import safe_text
 
 
 @pytest.mark.parametrize("text,secreto", [

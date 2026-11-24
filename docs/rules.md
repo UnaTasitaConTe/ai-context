@@ -425,3 +425,7 @@ Una arquitectura de IA Context organizada por responsabilidades, fácil de mante
 La infraestructura debe ser modular internamente, pero sencilla para quien la utiliza.
 
 No buscamos más Dockerfiles ni más contenedores por sí mismos. Buscamos límites claros, bajo acoplamiento, simplicidad operativa y facilidad de evolución.
+
+## Estado de implementación (Fase 10)
+
+Este documento es el PBI de diseño original (modo análisis). Lo implementado, con sus cambios respecto a él, está en `docs/fase10-plan.md`. Sobre la experiencia de ejecución: `.\ai-context.ps1 start|stop|status` con `-Target context|pg|gateway|all` hace de perfil; `gateway` (nginx) es la única puerta de los MCP en `127.0.0.1:8848` y `:8849`, y las funciones de cada comando viven en `ops\`.

@@ -1,7 +1,7 @@
 """Lector del índice de repositorios para el Invalidation Engine (Fase 5).
 
 Implementa `invalidation_engine.IndexReader` sobre las claves que escribe
-`core._index_locked`: `<prefijo>:<repo_id>:file:<path_hash>` (campo `sha256`) e
+`indexer._index_locked`: `<prefijo>:<repo_id>:file:<path_hash>` (campo `sha256`) e
 `index_version`. Solo lee (HGETALL y GET, permitidos al usuario `repoctx`).
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 from redis import Redis
 
 from . import config, registry
-from .core import PREFIX, path_hash, repo_id
+from .paths import PREFIX, path_hash, repo_id
 
 
 def _normalize(path: str) -> str:

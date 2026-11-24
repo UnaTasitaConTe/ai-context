@@ -21,7 +21,6 @@ Eventos:
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -33,6 +32,7 @@ import time
 from pathlib import Path
 
 from . import config, registry
+from .mini_mcp import McpClient
 
 LOG_DIR = Path(__file__).resolve().parents[2] / "logs"
 LOG_FILE = LOG_DIR / "claude-hooks.log"
@@ -100,67 +100,12 @@ def command_hash(command: str, root: str) -> str:
 # --------------------------------------------------------------------------- #
 # Llamadas al servicio
 # --------------------------------------------------------------------------- #
-class _MiniMcp:
-    """Cliente MCP mínimo (streamable HTTP + JSON-RPC) con la biblioteca estándar.
-
-    Los hooks son procesos de corta vida: importar el SDK `mcp` cuesta casi 2 s, más que
-    la propia llamada (Fase 9). Aquí solo se usa `urllib`: initialize, notificación
-    `initialized` y `tools/call`, con el `mcp-session-id` que devuelve el servidor.
-    """
-
-    PROTOCOL = "2025-06-18"
-
-    def __init__(self, url: str, token: str | None, timeout: float):
-        self.url, self.token, self.timeout = url, token, timeout
-        self.session: str | None = None
-        self.protocol = self.PROTOCOL
-        self._id = 0
-
-    def _post(self, body: dict) -> dict | None:
-        import urllib.request
-        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-                   "mcp-protocol-version": self.protocol}
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        if self.session:
-            headers["mcp-session-id"] = self.session
-        req = urllib.request.Request(self.url, data=json.dumps(body).encode("utf-8"), headers=headers,
-                                     method="POST")
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            self.session = resp.headers.get("mcp-session-id") or self.session
-            raw = resp.read().decode("utf-8")
-            if not raw.strip():
-                return None
-            if "text/event-stream" in (resp.headers.get("Content-Type") or ""):
-                # SSE: el mensaje JSON-RPC va en las líneas `data:`.
-                data = [ln[5:].strip() for ln in raw.splitlines() if ln.startswith("data:")]
-                raw = data[-1] if data else "{}"
-            return json.loads(raw)
-
-    def _request(self, method: str, params: dict) -> dict:
-        self._id += 1
-        msg = self._post({"jsonrpc": "2.0", "id": self._id, "method": method, "params": params}) or {}
-        if "error" in msg:
-            raise RuntimeError(msg["error"].get("message", "error JSON-RPC"))
-        return msg.get("result") or {}
-
-    def initialize(self) -> None:
-        res = self._request("initialize", {"protocolVersion": self.PROTOCOL, "capabilities": {},
-                                           "clientInfo": {"name": "ai-context-hooks", "version": "1"}})
-        self.protocol = res.get("protocolVersion") or self.PROTOCOL
-        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
-
-    def call_tool(self, name: str, args: dict) -> dict:
-        res = self._request("tools/call", {"name": name, "arguments": args})
-        text = "".join(c.get("text", "") for c in res.get("content") or [] if c.get("type") == "text")
-        return json.loads(text)
-
-
 def call_service(calls: list[tuple[str, dict]]) -> list[dict | None]:
-    """Varias llamadas en una sola sesión; None en las que fallen."""
+    """Varias llamadas en una sola sesión; None en las que fallen. Usa `mini_mcp` (sin el
+    SDK `mcp`, que cuesta casi 2 s por arranque, Fase 9)."""
     try:
-        client = _MiniMcp(config.HTTP_URL, config.AUTH_TOKEN, CALL_TIMEOUT_S)
-        client.initialize()
+        client = McpClient(config.HTTP_URL, config.AUTH_TOKEN, CALL_TIMEOUT_S)
+        client.connect()
     except Exception as exc:  # noqa: BLE001
         log.warning("servicio no disponible: %s", exc)
         return [None] * len(calls)
@@ -246,21 +191,14 @@ def reindex_worker(root: str, reindex=None, record=None) -> dict:
 
 
 def _record_reindex(root: str, result: dict | None, error: str | None) -> None:
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
     from .shim import _ledger_begin, _ledger_end
-
-    async def run():
-        headers = {"Authorization": f"Bearer {config.AUTH_TOKEN}"} if config.AUTH_TOKEN else None
-        async with streamablehttp_client(config.HTTP_URL, headers=headers) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                ids = await _ledger_begin(session, {"workspace": root}, client=CLIENT,
-                                          origin=f"el hook Stop de {_CLIENT_NAMES.get(CLIENT, CLIENT)}")
-                await _ledger_end(session, ids, result, error=error)
-
     try:
-        asyncio.run(asyncio.wait_for(run(), 30))
+        client = McpClient(config.HTTP_URL, config.AUTH_TOKEN, 30)
+        client.connect()
+        ids = _ledger_begin(client.call_tool, {"workspace": root}, client=CLIENT,
+                            origin=f"el hook Stop de {_CLIENT_NAMES.get(CLIENT, CLIENT)}")
+        _ledger_end(client.call_tool, ids, result, error=error)
+        client.close()
     except Exception as exc:  # noqa: BLE001
         log.warning("no se pudo registrar el reindexado en el ledger: %s", exc)
 

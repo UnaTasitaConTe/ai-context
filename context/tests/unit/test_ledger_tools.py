@@ -1,12 +1,11 @@
 """Capa MCP del ledger (tools de mcp_server) y registro del reindexado en el shim."""
-import asyncio
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from repo_context import mcp_server, shim
+from repo_context.server import common, engines
 from shared import config as shared_config
 from shared import db
 
@@ -16,12 +15,12 @@ def servicio(tmp_path, monkeypatch):
     path = tmp_path / "context.db"
     db.init(path)
     monkeypatch.setattr(shared_config, "DB_PATH", str(path))
-    monkeypatch.setattr(mcp_server, "_LEDGER", None)
-    monkeypatch.setattr(mcp_server, "_active_project",
+    monkeypatch.setattr(engines, "_LEDGER", None)
+    monkeypatch.setattr(common, "active_project",
                         lambda ws=None: (Path("C:/REPOSITORIOS/p1"),
                                          {"status": "active", "project": {"id": "p1"}}))
     yield
-    mcp_server._LEDGER = None
+    engines._LEDGER = None
 
 
 def test_flujo_completo_por_tools(servicio):
@@ -58,7 +57,7 @@ def test_argumentos_demasiado_largos(servicio):
 
 def test_sin_base_el_ledger_no_esta_disponible(servicio, monkeypatch):
     monkeypatch.setattr(shared_config, "DB_PATH", None)
-    monkeypatch.setattr(mcp_server, "_LEDGER", None)
+    monkeypatch.setattr(engines, "_LEDGER", None)
     out = mcp_server.ledger_history_tool()
     assert out["status"] == "unavailable"
 
@@ -67,10 +66,10 @@ def test_workspace_fuera_de_la_raiz(tmp_path, monkeypatch):
     path = tmp_path / "context.db"
     db.init(path)
     monkeypatch.setattr(shared_config, "DB_PATH", str(path))
-    monkeypatch.setattr(mcp_server, "_LEDGER", None)
+    monkeypatch.setattr(engines, "_LEDGER", None)
     out = mcp_server.ledger_history_tool(workspace=r"C:\Windows")
     assert out["status"] == "out_of_scope"
-    mcp_server._LEDGER = None
+    engines._LEDGER = None
 
 
 # --------------------------------------------------------------------------- #
@@ -82,12 +81,11 @@ class Upstream:
     def __init__(self, fail=False):
         self.calls, self.fail = [], fail
 
-    async def call_tool(self, name, args):
+    def call_tool(self, name, args):
         self.calls.append(name)
         if self.fail:
             raise ConnectionError("servicio caido")
-        out = getattr(mcp_server, name)(**args)
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text=json.dumps(out))])
+        return json.loads(json.dumps(getattr(mcp_server, name)(**args)))
 
 
 @pytest.mark.parametrize("resultado,estado", [
@@ -96,12 +94,8 @@ class Upstream:
 ])
 def test_shim_registra_el_reindexado(servicio, resultado, estado):
     up = Upstream()
-
-    async def run():
-        ids = await shim._ledger_begin(up, {"workspace": "C:/REPOSITORIOS/p1", "full": False})
-        await shim._ledger_end(up, ids, resultado)
-
-    asyncio.run(run())
+    ids = shim._ledger_begin(up.call_tool, {"workspace": "C:/REPOSITORIOS/p1", "full": False})
+    shim._ledger_end(up.call_tool, ids, resultado)
     assert up.calls == ["ledger_reserve_tool", "ledger_start_tool", "ledger_complete_tool"]
     ops = mcp_server.ledger_history_tool(operation_type="reindex")["operations"]
     assert len(ops) == 1 and ops[0]["state"] == estado and ops[0]["op_class"] == "safe"
@@ -109,11 +103,7 @@ def test_shim_registra_el_reindexado(servicio, resultado, estado):
 
 def test_shim_sin_ledger_no_bloquea(servicio):
     up = Upstream(fail=True)
-
-    async def run():
-        ids = await shim._ledger_begin(up, {"workspace": "C:/REPOSITORIOS/p1"})
-        await shim._ledger_end(up, ids, {"status": "ok"})
-        return ids
-
-    assert asyncio.run(run()) is None
+    ids = shim._ledger_begin(up.call_tool, {"workspace": "C:/REPOSITORIOS/p1"})
+    shim._ledger_end(up.call_tool, ids, {"status": "ok"})
+    assert ids is None
     assert up.calls == ["ledger_reserve_tool"]

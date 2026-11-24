@@ -1,6 +1,6 @@
 # Hoja de ruta de IA Context
 
-Documento de traspaso para retomar el trabajo. Estado al 2026-11-24: las fases 0 a 8 están
+Documento de traspaso para retomar el trabajo. Estado al 2026-11-24: las fases 0 a 10 están
 cerradas; lo que queda está en la sección 3. Último commit: ver `git log`.
 
 ## 1. Objetivo
@@ -36,15 +36,17 @@ nuevos viven en el proceso del servicio `context-mcp`), sin exactly-once, nunca 
 | 7. Integración con Kiro                                              | Hecha (2026-11-23), ver `fase7-plan.md` |
 | 8. Integración con Claude Code                                       | Hecha (2026-11-23), ver `fase8-plan.md` |
 | 9. Mejoras sobre limitaciones (revocación, estado, grafo, fragmentos, `baseline`) | Hecha (2026-11-24), ver `fase9-plan.md` |
+| 10. Optimización (arranque de los MCP, límites de recursos, código modular, gateway nginx, limpieza de Docker) | Hecha (2026-11-24), ver `fase10-plan.md` |
 
 Estado operativo verificado (2026-11-24):
 
-- 4 contenedores sanos: `context-valkey`, `context-mcp`, `pg-cache-valkey`, `pg-cache-mcp`.
+- 5 contenedores sanos: `context-valkey`, `context-mcp`, `pg-cache-valkey`, `pg-cache-mcp` y
+  `gateway-nginx` (única puerta de entrada de los MCP en 127.0.0.1:8848 y :8849).
 - `.\ai-context.ps1 doctor`: 0 FAIL. Warnings esperados: 21 namespaces en Valkey frente a 19
   proyectos y, durante 24 h, el aviso de aprobaciones o revocaciones recientes. Comprueba también
   SQLite (esquema 5), ledger, memorias (clave, auditoría, firmas), invalidación, grafos, ACL del grafo y
   la referencia del despliegue (`baseline`).
-- Pruebas: 281 en `context` y 23 en `pg-cache`.
+- Pruebas: 286 en `context` y 24 en `pg-cache`; `eval` del grafo 75 casos (25/25 por tipo).
 - `repo-context` publica 20 tools (búsqueda, ledger, memorias, grafo y estado) más `memory_approve_tool`
   del shim.
 - Datos: `context-valkey` unas 128.800 claves (incluida la proyección del grafo); `context.db` 34 MB
@@ -101,7 +103,7 @@ e invalidación por archivo completo cuando la evidencia cita líneas.
 - Dos namespaces en `context-valkey` sin proyecto registrado y claves `pgmcp:v1:*` antiguas en el mismo
   volumen.
 - Volumen anónimo `c5900cf9...` de origen desconocido: no tocar.
-- Caché de build de Docker y `.cache/` de la raíz (modelo fastembed del uso en host): opcional.
+- Caché de build de Docker (hecho en la Fase 10) y `.cache/` de la raíz (modelo fastembed del uso en host): opcional.
 - `registry.normalize` no resuelve `..` en rutas de Windows: no es explotable hoy, pero conviene
   endurecerlo y cubrirlo con un test.
 - El holdout de búsqueda es bajo (MRR 0,283): oportunidad de mejora del ranking.
@@ -113,10 +115,12 @@ Registrado con la CLI oficial en alcance `user` (disponible en todos tus proyect
 en la configuración: el shim lee el token de `context\.env` o `pg-cache\.env`.
 
 ```
-claude mcp add repo-context --scope user -e REPO_CONTEXT_ROOT=. -e PYTHONUNBUFFERED=1 -e REPO_CONTEXT_CLIENT=claude -- uv run --project C:\REPOSITORIOS\.ai-context\context python -m repo_context.shim
-claude mcp add postgres-cache --scope user -e PYTHONUNBUFFERED=1 -- uv run --project C:\REPOSITORIOS\.ai-context\pg-cache --extra postgres python -m pg_cache_mcp.shim
+claude mcp add repo-context --scope user -e REPO_CONTEXT_ROOT=. -e PYTHONUNBUFFERED=1 -e REPO_CONTEXT_CLIENT=claude -- C:\REPOSITORIOS\.ai-context\context\.venv\Scripts\python.exe -m repo_context.shim
+claude mcp add postgres-cache --scope user -e PYTHONUNBUFFERED=1 -- C:\REPOSITORIOS\.ai-context\pg-cache\.venv\Scripts\python.exe -m pg_cache_mcp.shim
 ```
 
+- Desde la Fase 10 se lanzan con el `python.exe` del venv (sin `uv run`); `ai-context.ps1 start`
+  mantiene los venv con `uv sync --frozen`.
 - Ambos aparecen `✔ Connected` en `claude mcp get`. Copia previa de `~/.claude.json` en
   `~\ai-context-backups\fase1\claude.json.20261119-143744`.
 - Para quitarlos: `claude mcp remove repo-context -s user` y `claude mcp remove postgres-cache -s user`.
@@ -268,7 +272,7 @@ git log --oneline -n 8                 # dónde terminó el trabajo
 .\ai-context.ps1 status
 ```
 
-Todas las fases (0 a 8) están cerradas; lo que queda está en la sección 3. Documentación
+Todas las fases (0 a 10) están cerradas; lo que queda está en la sección 3. Documentación
 relacionada: `docs/operacion.md` (comandos y reversión), `docs/faseN-plan.md` (diseño, pruebas y
 validación de cada fase), `docs/fase0-baseline.md` (línea base) y `docs/rules.md` (PBI de
 arquitectura de referencia).

@@ -1,7 +1,8 @@
 # Operación de IA Context
 
-Estado tras la Fase 6 (2026-11-23: persistencia SQLite, Execution Ledger, Memory Engine,
-Invalidation Engine y Graph Engine en `context`; integración con Claude Code y Kiro). Para el diseño y las decisiones de
+Estado tras la Fase 10 (2026-11-24: persistencia SQLite, Execution Ledger, Memory Engine,
+Invalidation Engine y Graph Engine en `context`; integración con Claude Code y Kiro; gateway nginx,
+límites de recursos y arranque rápido de los MCP). Para el diseño y las decisiones de
 arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase0-baseline.md`.
 
 ## Estructura
@@ -9,6 +10,8 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 ```
 .ai-context/
 ├── ai-context.ps1          Único punto de entrada operativo
+├── ops/                    Funciones de cada comando de ai-context.ps1 (Fase 10)
+├── gateway/                Stack gateway: nginx, única puerta de entrada de los MCP (Fase 10)
 ├── context/                Stack context: repo-context (MCP) + su Valkey
 │   ├── repo_context/       Código (el nombre del paquete no cambia: lo usa Kiro)
 │   ├── shared/             Persistencia SQLite (Fase 2) y redacción de secretos (Fase 3)
@@ -40,7 +43,7 @@ versionados (`.env`, `pg-mcp.env`, `projects.json`) en `~\ai-context-backups\fas
 |                  | context                                                   | pg                                        |
 | ---------------- | --------------------------------------------------------- | ----------------------------------------- |
 | Proyecto Compose | `context`                                                 | `pg-cache`                                |
-| MCP              | `context-mcp` (127.0.0.1:8848)                            | `pg-cache-mcp` (127.0.0.1:8849)           |
+| MCP              | `context-mcp` (sin puerto; se accede por el gateway en 127.0.0.1:8848) | `pg-cache-mcp` (sin puerto; por el gateway en 127.0.0.1:8849) |
 | Valkey           | `context-valkey` (127.0.0.1:6379)                         | `pg-cache-valkey` (sin puerto en el host) |
 | Volumen          | `fvp-context_fvp_valkey_data` (externo, nombre histórico) | `pg-cache_valkey_data`                    |
 | Volumen SQLite   | `context_sqlite_data` (externo) en `/var/lib/ai-context`  | -                                         |
@@ -50,13 +53,56 @@ versionados (`.env`, `pg-mcp.env`, `projects.json`) en `~\ai-context-backups\fas
 
 Ambos Valkey usan `valkey/valkey-bundle` fijado por digest (Valkey 9.1.3).
 
+Límites de recursos (Fase 10, `mem_limit` y `cpus`; RAM medida el 2026-11-24 tras desplegar):
+
+| Contenedor        | Límite               | Uso medido | Notas |
+| ----------------- | -------------------- | ---------- | ----- |
+| `context-valkey`  | 1 GB, 1 CPU          | 213 MB     | `maxmemory 512mb`, `noeviction`: al llenarse, las escrituras fallan con error visible |
+| `context-mcp`     | 1,5 GB, 2 CPU        | 644 MB     | Modelos BM25 bajo demanda; se descargan tras 2 h sin uso |
+| `pg-cache-valkey` | 384 MB, 0,5 CPU      | 16 MB      | `maxmemory 128mb`, `noeviction` |
+| `pg-cache-mcp`    | 1 GB, 2 CPU          | 627 MB     | Modelo ONNX descargado tras 30 min sin uso |
+| `gateway-nginx`   | 64 MB, 0,5 CPU       | 2,4 MB     | |
+
+Total medido: unos 1.500 MB (antes de la Fase 10, unos 1.690 MB). `doctor` avisa si el Valkey pasa del 80 %
+de su `maxmemory`; en ese caso hay que subir `maxmemory` y `mem_limit` en el `compose.yml` del stack.
+
+## Gateway (Fase 10)
+
+`gateway-nginx` (`nginxinc/nginx-unprivileged:1.28-alpine`, read-only, `cap_drop ALL`,
+`no-new-privileges`, usuario sin privilegios) publica `127.0.0.1:8848` y `127.0.0.1:8849` y reenvía a
+`context-mcp` y `pg-cache-mcp` por sus redes de Docker. Los dos `*-mcp` ya no publican puertos.
+Configuración en `gateway\nginx.conf`.
+
+- Aplica `limit_req` (100 r/s, ráfaga 200, responde 429), `client_max_body_size 4m`, tiempos de espera y
+  `proxy_buffering off` para el flujo SSE. No hace caché ni gzip. Conserva `Host` y `Authorization`:
+  los MCP siguen validando Host/Origin y el token Bearer.
+- Resuelve el nombre del servicio con el DNS de Docker en cada petición: recrear un `*-mcp` no exige
+  reiniciar el gateway. A cambio, no mantiene conexiones persistentes hacia el servicio (medido: 0,5 ms
+  de media añadidos por llamada; criterio: menos de 5 ms).
+- El registro de accesos (`.\ai-context.ps1 logs -Target gateway`) lleva `rt` (total) y `urt` (servicio).
+  `/gw-healthz` es la salud del propio gateway.
+- Orden: `start` arranca context, pg y gateway; `stop` los detiene a la inversa. El gateway exige que
+  los dos `*-mcp` estén en ejecución.
+- `doctor -Target gateway` comprueba compose, salud, loopback, hardening, que los `*-mcp` no publiquen
+  puertos, `/healthz`, el 401 sin token y la latencia añadida.
+- Reversión: volver a añadir `ports: "127.0.0.1:8848:8848"` (y 8849) en el `compose.yml` de cada
+  `*-mcp`, `start -Target context -Build` y `start -Target pg -Build`, y `stop -Target gateway`.
+- Los shims se lanzan con el `python.exe` del venv del host (sin `uv run`) y sin el SDK `mcp`
+  (`mini_mcp.py`, solo biblioteca estándar): arranque medido de 0,9 s (`postgres-cache`) y 1,1 s
+  (`repo-context`) frente a unos 5 s. `start` ejecuta `uv sync --frozen` de esos venv.
+- Conexión directa de Kiro por Streamable HTTP, sin shim: descartada. El cliente de Kiro 3.5.0 lo
+  soporta (rmcp 3.9.0), pero el servidor devuelve `out_of_scope` sin `workspace`, y el shim aporta
+  `reindex_tool` local, `memory_approve_tool` (firma en el host) y `client`.
+- Limpieza de Docker (2026-11-24): se borraron imágenes sin uso (`aws-glue-libs`, `valkey-bundle:8.1`,
+  `valkey:8-alpine`) y la caché de build: unos 15 GB. No se tocaron los volúmenes.
+
 ## Comandos
 
 ```powershell
-.\ai-context.ps1 start   [-Target context|pg|all] [-Build]
+.\ai-context.ps1 start   [-Target context|pg|gateway|all] [-Build]
 .\ai-context.ps1 stop    [-Target ...]
 .\ai-context.ps1 status  [-Target ...]
-.\ai-context.ps1 logs    [-Target ...] [-Tail 100] [-Follow] [-Service valkey|mcp|pg-mcp]
+.\ai-context.ps1 logs    [-Target ...] [-Tail 100] [-Follow] [-Service valkey|mcp|pg-mcp|nginx]
 .\ai-context.ps1 doctor  [-Target ...]
 .\ai-context.ps1 backup  [-Target ...]
 .\ai-context.ps1 restore -Target context|pg -From .\backups\<carpeta> [-VerifyOnly] [-Force]
@@ -119,7 +165,8 @@ y modelo de amenazas en `docs/fase4-plan.md`). Tools: `memory_propose_tool`, `me
 - `doctor` y el contexto de inicio de Claude Code avisan de las aprobaciones, rechazos y revocaciones
   de las últimas 24 h: con la clave sin contraseña, una firma no esperada debe verse.
 - Riesgo aceptado: quien tenga acceso a Docker puede alterar el despliegue (decisión D3). Para
-  detectarlo: `.\ai-context.ps1 baseline` tras cada despliegue autorizado; `doctor` avisa de cualquier
+  detectarlo, `start -Target context` guarda la referencia al terminar sano (también a mano con
+  `.\ai-context.ps1 baseline`); `doctor` avisa de cualquier
   cambio en la imagen, `compose.yml`, `Dockerfile`, `users.acl`, la clave pública montada o la
   seguridad del contenedor (`context\deploy-baseline.json`, fuera de git).
 

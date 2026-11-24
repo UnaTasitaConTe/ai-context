@@ -1,6 +1,7 @@
 import argparse, json
 
-from .core import index, stats, search, clear, outline, IndexLockedError, RootUnavailableError
+from .indexer import index, stats, clear, IndexLockedError, RootUnavailableError
+from .retrieval import search, outline
 from . import registry
 from . import config
 
@@ -61,10 +62,10 @@ def _guard(root):
 def cmd_bench(root, queries, repeat):
     """Mide el arranque del modelo (frío) y las búsquedas (calientes)."""
     import time
-    from . import core
-    core._CORPUS_CACHE.clear()
+    from . import bm25
+    bm25.clear_cache()
     t0 = time.perf_counter()
-    model = core._load_model(root)
+    model = bm25.load_model(root)
     cold = time.perf_counter() - t0
     rows = []
     for q in queries:

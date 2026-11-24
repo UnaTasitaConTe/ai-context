@@ -8,6 +8,7 @@ from graph_engine import GraphEngine, GraphError
 from graph_engine.build import GraphBuilder, type_id
 from graph_engine.extract import extract, extract_csharp, extract_graphql, extract_typescript
 from repo_context import graph_source, mcp_server
+from repo_context.server import common, engines
 from shared import config as shared_config
 from shared import db
 
@@ -386,11 +387,11 @@ def test_proyeccion_publica_lee_y_borra_builds_viejos():
 def test_estado_en_una_llamada(engine, tmp_path, monkeypatch):
     from memory_engine import MemoryEngine
     monkeypatch.setattr(shared_config, "DB_PATH", str(engine.path))
-    monkeypatch.setattr(mcp_server, "_GRAPH", engine)
-    monkeypatch.setattr(mcp_server, "_MEMORY", MemoryEngine(engine.path, pubkey_path=tmp_path / "no.json"))
-    monkeypatch.setattr(mcp_server, "_INVALIDATION", None)
-    monkeypatch.setattr(mcp_server, "_LEDGER", None)
-    monkeypatch.setattr(mcp_server, "_active_project",
+    monkeypatch.setattr(engines, "_GRAPH", engine)
+    monkeypatch.setattr(engines, "_MEMORY", MemoryEngine(engine.path, pubkey_path=tmp_path / "no.json"))
+    monkeypatch.setattr(engines, "_INVALIDATION", None)
+    monkeypatch.setattr(engines, "_LEDGER", None)
+    monkeypatch.setattr(common, "active_project",
                         lambda ws=None: (Path("C:/REPOSITORIOS/p1"), {"status": "active", "project": {"id": "p1"}}))
     mcp_server.memory_propose_tool("Regla", "Cuerpo", "fact")
     out = mcp_server.ai_context_status_tool()
@@ -405,8 +406,8 @@ def test_estado_en_una_llamada(engine, tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_tools_mcp(engine, monkeypatch):
     monkeypatch.setattr(shared_config, "DB_PATH", str(engine.path))
-    monkeypatch.setattr(mcp_server, "_GRAPH", engine)
-    monkeypatch.setattr(mcp_server, "_active_project",
+    monkeypatch.setattr(engines, "_GRAPH", engine)
+    monkeypatch.setattr(common, "active_project",
                         lambda ws=None: (Path("C:/REPOSITORIOS/p1"), {"status": "active", "project": {"id": "p1"}}))
     out = mcp_server.graph_impact_tool("CrearAfiliadoCommand")
     assert out["status"] == "ok" and "aproximado" in out["notice"] and out["dependents"]

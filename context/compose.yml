@@ -18,7 +18,16 @@ services:
         "yes",
         "--aclfile",
         "/etc/valkey/users.acl",
+        # Fase 10: tope de datos (hoy unos 205 MB) sin desalojo: el indice es la fuente,
+        # al llenarse las escrituras fallan con error visible en vez de perder claves.
+        "--maxmemory",
+        "512mb",
+        "--maxmemory-policy",
+        "noeviction",
       ]
+    # Margen para la reescritura del AOF (fork con copia en escritura).
+    mem_limit: 1g
+    cpus: 1.0
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
@@ -46,9 +55,8 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
-    ports:
-      # Solo loopback del host; el shim stdio se conecta aqui.
-      - "127.0.0.1:8848:8848"
+    # Sin puertos publicados (Fase 10): el stack gateway (nginx) publica 127.0.0.1:8848
+    # y alcanza este servicio por la red context_default.
     environment:
       REPO_CONTEXT_TRANSPORT: streamable-http
       REPO_CONTEXT_HTTP_HOST: 0.0.0.0
@@ -76,7 +84,10 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    mem_limit: 2g
+    # Fase 10: modelos BM25 bajo demanda (se descargan tras 2 h sin uso); el pico es el
+    # arranque con los 19 proyectos precargados (unos 700 MB).
+    mem_limit: 1536m
+    cpus: 2.0
     healthcheck:
       test:
         [
@@ -85,7 +96,8 @@ services:
           "-c",
           "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8848/healthz', timeout=3).status == 200 else 1)",
         ]
-      interval: 15s
+      # Cada comprobacion arranca un python: 30 s basta.
+      interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s

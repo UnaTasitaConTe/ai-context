@@ -1,0 +1,48 @@
+# Stack `gateway` (Fase 10): nginx como unica puerta de entrada de los MCP.
+# Publica 127.0.0.1:8848 (repo-context) y 127.0.0.1:8849 (postgres-cache); los *-mcp no
+# publican puertos. Requiere los stacks context y pg creados (sus redes).
+# Reversion: volver a publicar los puertos en los *-mcp y `.\ai-context.ps1 stop -Target gateway`.
+# Se opera con ..\ai-context.ps1 (start|stop|status|logs|doctor).
+name: gateway
+
+services:
+  nginx:
+    image: nginxinc/nginx-unprivileged:1.28-alpine
+    container_name: gateway-nginx
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:8849:8849"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - context
+      - pg
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8848/gw-healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  context:
+    external: true
+    name: context_default
+  pg:
+    external: true
+    name: pg-cache_default

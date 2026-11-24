@@ -9,6 +9,7 @@ import pytest
 from invalidation_engine import Binder, InvalidationEngine, InvalidationError, memory_subject, normalize_path
 from memory_engine import MemoryEngine
 from repo_context import mcp_server
+from repo_context.server import common, engines
 from shared import config as shared_config
 from shared import db
 from test_memory_engine import Clock, Key
@@ -289,9 +290,9 @@ def test_eventos_solo_anexar(env):
 def test_busqueda_excluye_stale_salvo_que_se_pida(env, idx, monkeypatch):
     inv, mem, key, base, _ = env
     monkeypatch.setattr(shared_config, "DB_PATH", str(base))
-    monkeypatch.setattr(mcp_server, "_MEMORY", mem)
-    monkeypatch.setattr(mcp_server, "_INVALIDATION", inv)
-    monkeypatch.setattr(mcp_server, "_active_project",
+    monkeypatch.setattr(engines, "_MEMORY", mem)
+    monkeypatch.setattr(engines, "_INVALIDATION", inv)
+    monkeypatch.setattr(common, "active_project",
                         lambda ws=None: (Path("C:/REPOSITORIOS/p1"), {"status": "active", "project": {"id": "p1"}}))
     r = mcp_server.memory_propose_tool("Regla de cédula", "El handler valida la cédula.", "fact",
                                        evidence=[{"path": "src/Afiliados/Handler.cs"}])

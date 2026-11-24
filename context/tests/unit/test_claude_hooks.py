@@ -1,8 +1,6 @@
 """Hooks de Claude Code (Fase 8): sin red, sin Docker; el servicio se simula."""
-import asyncio
 import io
 import json
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -179,69 +177,15 @@ def test_post_tool_registra_en_el_ledger(fallo):
 
 
 # --------------------------------------------------------------------------- #
-# Shim: reconexión y client
+# Shim: tools locales (la reconexión y el relé están en test_mini_mcp.py)
 # --------------------------------------------------------------------------- #
-class FakeSession:
-    instances = []
-
-    def __init__(self, read, write):
-        self.n = len(FakeSession.instances) + 1
-        FakeSession.instances.append(self)
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def initialize(self):
-        pass
-
-    async def list_tools(self):
-        tool = SimpleNamespace(name="memory_propose_tool", inputSchema={"properties": {"client": {}}})
-        return SimpleNamespace(tools=[tool])
-
-    async def call_tool(self, name, args):
-        if name == "falla_tool":
-            raise ValueError("error propio de la tool")
-        if self.n == 1:
-            raise RuntimeError("Session terminated")
-        return f"sesion {self.n}: {name}"
-
-
-@asynccontextmanager
-async def fake_client(url, headers=None):
-    yield (None, None, None)
-
-
-def test_shim_reconecta_y_reintenta_una_vez(monkeypatch):
-    FakeSession.instances = []
-    monkeypatch.setattr(shim, "_RETRY_DELAY_S", 0.01)
-
-    async def run():
-        up = shim.Upstream("http://x/mcp", None, client_factory=fake_client, session_factory=FakeSession)
-        task = asyncio.create_task(up.run())
-        try:
-            await up.wait_ready()
-            assert up.generation == 1
-            out = await up.call_tool("memory_search_tool", {})
-            assert out == "sesion 2: memory_search_tool" and up.generation == 2
-            with pytest.raises(ValueError):
-                await up.call_tool("falla_tool", {})
-            assert up.generation == 2
-            assert shim._accepts(up.tools, "memory_propose_tool", "client")
-            assert not shim._accepts(up.tools, "search_context_tool", "client")
-        finally:
-            task.cancel()
-
-    asyncio.run(run())
-
-
 def test_tool_de_aprobacion_solo_si_hay_memorias():
-    mem = SimpleNamespace(name="memory_search_tool", inputSchema={})
-    other = SimpleNamespace(name="search_context_tool", inputSchema={})
-    assert [t.name for t in shim._tool_list([other])] == ["search_context_tool"]
-    assert [t.name for t in shim._tool_list([other, mem])][-1] == "memory_approve_tool"
+    mem = {"name": "memory_search_tool", "inputSchema": {}}
+    other = {"name": "search_context_tool", "inputSchema": {}}
+    assert [t["name"] for t in shim._tool_list([other])] == ["search_context_tool"]
+    assert [t["name"] for t in shim._tool_list([other, mem])][-1] == "memory_approve_tool"
+    assert shim._accepts([{"name": "a", "inputSchema": {"properties": {"client": {}}}}], "a", "client")
+    assert not shim._accepts([other], "search_context_tool", "client")
 
 
 @pytest.mark.parametrize("args", [
@@ -338,10 +282,3 @@ def test_cliente_mcp_minimo(monkeypatch):
         srv.shutdown()
     monkeypatch.setattr(ch.config, "HTTP_URL", "http://127.0.0.1:1/mcp")
     assert ch.call_service([("x", {})]) == [None]
-
-
-def test_errores_de_conexion():
-    import httpx
-    assert shim._is_connection_error(RuntimeError("Session terminated"))
-    assert shim._is_connection_error(httpx.ConnectError("x"))
-    assert not shim._is_connection_error(ValueError("argumento invalido"))

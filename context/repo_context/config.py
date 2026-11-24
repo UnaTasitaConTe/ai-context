@@ -80,6 +80,9 @@ ALLOWED_HOSTS = [
 # cuando cambia la versión del índice (evita el cold-start en la consulta).
 WARM_ON_START = os.getenv("REPO_CONTEXT_WARM_ON_START", "true").lower() in ("1", "true", "yes")
 WARM_INTERVAL_SECONDS = int(os.getenv("REPO_CONTEXT_WARM_INTERVAL", "30"))
+# Fase 10: descarga los modelos sin consultar en N minutos (unos 570 MB los 19 proyectos;
+# recargar uno del blob en Valkey tarda < 1,5 s). 0 = no descargar nunca.
+MODEL_IDLE_MINUTES = int(os.getenv("REPO_CONTEXT_MODEL_IDLE_MINUTES", "120"))
 
 # --------------------------------------------------------------------------- #
 # Resolución del repositorio / raíz de descubrimiento

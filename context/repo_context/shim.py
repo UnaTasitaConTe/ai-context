@@ -1,48 +1,44 @@
 """Shim stdio -> servicio HTTP permanente de repo-context.
 
-Kiro lanza este proceso por sesión (transport stdio). El shim no carga el
+Claude Code y Kiro lanzan este proceso por sesión (transport stdio). El shim no carga el
 modelo BM25. Solo:
 
-  1. Detecta el workspace activo (cwd del proceso, que Kiro fija en la raíz del
-     workspace) y lo resuelve a su ruta absoluta.
-  2. Se conecta como cliente al servicio HTTP permanente (streamable-http),
-     normalmente corriendo en Docker y caliente entre sesiones.
-  3. Re-expone, por stdio, las mismas tools que publica el servicio, pero
-     inyectando `workspace=<cwd>` en cada llamada. Así un único servicio
-     permanente puede atender cualquier repositorio.
-  4. Excepción: `reindex_tool` se ejecuta localmente (el servicio en Docker no
-     monta los repositorios y no puede leer el código). Cada ejecución se registra
-     en el Execution Ledger del servicio, sin bloquear el reindexado si falla.
+  1. Detecta el workspace activo (`REPO_CONTEXT_ROOT` o el cwd del proceso) y lo resuelve
+     a su ruta absoluta.
+  2. Reenvía cada mensaje MCP al servicio HTTP permanente (streamable-http), normalmente en
+     Docker y caliente entre sesiones, inyectando `workspace=<cwd>` en cada `tools/call`.
+     Así un único servicio permanente puede atender cualquier repositorio.
+  3. Excepciones locales: `reindex_tool` (el servicio en Docker no monta los repositorios;
+     cada ejecución se registra en el Execution Ledger sin bloquear el reindexado) y
+     `memory_approve_tool` (la firma vive en el host).
 
-El proxy es dinámico: descubre las tools del servicio al conectar, de modo que
-al añadir tools nuevas al servidor no hay que tocar el shim.
+Las tools se descubren del servicio en cada `tools/list`: al añadir tools al servidor no
+hay que tocar el shim. Si el servicio se reinicia, `mini_mcp` reabre la sesión y reintenta
+la llamada una vez (Fase 8). `REPO_CONTEXT_CLIENT` (`claude`, `kiro`) se inyecta como
+`client` en las tools que lo aceptan.
 
-Fase 8: si el servicio se reinicia (p. ej. en un despliegue), el shim reabre la
-sesión HTTP y reintenta la llamada una vez, en lugar de quedar inservible hasta
-reiniciar el cliente. Si `REPO_CONTEXT_CLIENT` está definido (`claude`, `kiro`),
-se inyecta como `client` en las tools que lo aceptan.
+Fase 10: sin el SDK `mcp` (solo biblioteca estándar, `mini_mcp`): el arranque baja de unos
+3 s a menos de 1 s.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
 import uuid
 from pathlib import Path
 
-import mcp.types as types
-from mcp.server.lowlevel import Server
-from mcp.server.stdio import stdio_server
-from mcp.client.streamable_http import streamablehttp_client
-from mcp import ClientSession
-
 from . import config
+from .mini_mcp import NOT_HANDLED, McpClient, run_relay, text_result
 
-# Workspace activo: cwd del proceso (Kiro lo fija en la raíz del workspace).
+# Workspace activo: cwd del proceso (los clientes lo fijan en la raíz del workspace).
 WORKSPACE = str(Path(os.getenv("REPO_CONTEXT_ROOT", ".")).resolve())
 # Origen de las llamadas (Fase 8): 'claude' o 'kiro' según el registro del MCP.
 CLIENT = os.getenv("REPO_CONTEXT_CLIENT") or None
+
+log = logging.getLogger("repo_context.shim")
+_READY_TIMEOUT_S = 30
+_CALL_TIMEOUT_S = 120  # una tool puede construir el grafo de un proyecto grande
 
 
 def _reindex_local(args: dict) -> dict:
@@ -53,24 +49,16 @@ def _reindex_local(args: dict) -> dict:
                                    workspace=args.get("workspace"))
 
 
-log = logging.getLogger("repo_context.shim")
-_LEDGER_TIMEOUT_S = 10
-
-
-async def _ledger(upstream: ClientSession, tool: str, args: dict) -> dict:
-    res = await asyncio.wait_for(upstream.call_tool(tool, args), _LEDGER_TIMEOUT_S)
-    text = "".join(c.text for c in res.content if getattr(c, "type", "") == "text")
-    return json.loads(text)
-
-
-async def _ledger_begin(upstream: ClientSession, args: dict, client: str = "shim",
-                        origin: str = "el shim") -> dict | None:
-    """Registra el reindexado local en el Execution Ledger del servicio (historial;
-    el lock de Valkey sigue evitando reindexados simultáneos). Nunca bloquea: si el
+# --------------------------------------------------------------------------- #
+# Registro del reindexado en el Execution Ledger (también lo usa el hook Stop)
+# --------------------------------------------------------------------------- #
+def _ledger_begin(call, args: dict, client: str = "shim", origin: str = "el shim") -> dict | None:
+    """Registra el reindexado local en el ledger (historial; el lock de Valkey sigue
+    evitando reindexados simultáneos). `call(tool, args) -> dict`. Nunca bloquea: si el
     ledger falla, devuelve None y el reindexado se hace igual."""
     full = bool(args.get("full", False))
     try:
-        r = await _ledger(upstream, "ledger_reserve_tool", {
+        r = call("ledger_reserve_tool", {
             "idempotency_key": f"reindex:{uuid.uuid4().hex}", "operation_type": "reindex",
             "op_class": "safe", "request": {"full": full}, "lease_seconds": 3600,
             "summary": "reindexado " + ("completo" if full else "incremental") + f" desde {origin}",
@@ -80,99 +68,23 @@ async def _ledger_begin(upstream: ClientSession, args: dict, client: str = "shim
             return None
         ids = {"attempt_id": r["attempt_id"], "fencing_token": r["fencing_token"],
                "workspace": args["workspace"]}
-        await _ledger(upstream, "ledger_start_tool", ids)
+        call("ledger_start_tool", ids)
         return ids
     except Exception as exc:  # noqa: BLE001 - el ledger nunca bloquea el reindexado
         log.warning("ledger no disponible para el reindexado: %s", exc)
         return None
 
 
-async def _ledger_end(upstream: ClientSession, ids: dict | None, result: dict | None,
-                      error: str | None = None) -> None:
+def _ledger_end(call, ids: dict | None, result: dict | None, error: str | None = None) -> None:
     if ids is None:
         return
     ok = error is None and isinstance(result, dict) and result.get("status") == "ok"
     try:
-        await _ledger(upstream, "ledger_complete_tool", {
+        call("ledger_complete_tool", {
             **ids, "outcome": "succeeded" if ok else "failed", "result": result,
             "error": error or (None if ok else (result or {}).get("message") or (result or {}).get("status"))})
     except Exception as exc:  # noqa: BLE001
         log.warning("ledger: no se pudo cerrar el reindexado: %s", exc)
-
-
-_READY_TIMEOUT_S = 30
-_RETRY_DELAY_S = 1.0
-
-
-def _is_connection_error(exc: BaseException) -> bool:
-    """Fallos de transporte o de sesión (servicio reiniciado), no errores de la tool."""
-    import anyio
-    import httpx
-    if isinstance(exc, (httpx.HTTPError, anyio.ClosedResourceError, anyio.BrokenResourceError,
-                        anyio.EndOfStream, ConnectionError)):
-        return True
-    text = str(exc).lower()
-    return "session terminated" in text or "session not found" in text or "connection" in text
-
-
-class Upstream:
-    """Sesión con el servicio HTTP que se reabre sola si se cae.
-
-    Los contextos de streamablehttp_client y ClientSession se abren y cierran en la
-    misma tarea (`run`), como exige anyio. Las llamadas esperan a que haya una sesión
-    y, ante un fallo de conexión, piden reconectar y reintentan una vez.
-    """
-
-    def __init__(self, url: str, headers: dict | None, client_factory=None, session_factory=None):
-        self.url, self.headers = url, headers
-        self._client_factory = client_factory or streamablehttp_client
-        self._session_factory = session_factory or ClientSession
-        self.session = None
-        self.tools: list[types.Tool] = []
-        self.generation = 0
-        self._ready = asyncio.Event()
-        self._reset = asyncio.Event()
-
-    async def run(self) -> None:
-        while True:
-            try:
-                async with self._client_factory(self.url, headers=self.headers) as (read, write, _):
-                    async with self._session_factory(read, write) as session:
-                        await session.initialize()
-                        self.tools = (await session.list_tools()).tools
-                        self.session = session
-                        self.generation += 1
-                        self._reset.clear()
-                        self._ready.set()
-                        await self._reset.wait()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 - se reintenta
-                log.warning("conexión con el servicio caída: %s; se reintenta", exc)
-            finally:
-                self.session = None
-                self._ready.clear()
-            await asyncio.sleep(_RETRY_DELAY_S)
-
-    async def wait_ready(self, after_generation: int = 0) -> None:
-        async def _wait():
-            while not (self._ready.is_set() and self.generation > after_generation):
-                await asyncio.sleep(0.05)
-        await asyncio.wait_for(_wait(), _READY_TIMEOUT_S)
-
-    async def call_tool(self, name: str, args: dict):
-        await self.wait_ready()
-        generation, session = self.generation, self.session
-        try:
-            return await session.call_tool(name, args)
-        except Exception as exc:
-            if not _is_connection_error(exc):
-                raise
-            log.warning("llamada a %s falló por conexión (%s); se reconecta y reintenta", name, exc)
-            if self.generation == generation:
-                self._reset.set()
-            await self.wait_ready(after_generation=generation)
-            return await self.session.call_tool(name, args)
 
 
 # --------------------------------------------------------------------------- #
@@ -183,9 +95,9 @@ _SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 CONTAINER = os.getenv("REPO_CONTEXT_CONTAINER", "context-mcp")
 _APPROVE_TIMEOUT_S = 120
 
-APPROVE_TOOL = types.Tool(
-    name=APPROVE_TOOL_NAME,
-    description=(
+APPROVE_TOOL = {
+    "name": APPROVE_TOOL_NAME,
+    "description": (
         "Aprueba o rechaza una propuesta de memoria, o revoca (`decision=revoked`, con `reason`) la "
         "versión aprobada vigente para que deje de usarse. Úsela SOLO después de mostrar al usuario "
         "el contenido y de que el usuario confirme explícitamente en esta conversación "
@@ -194,7 +106,7 @@ APPROVE_TOOL = types.Tool(
         "confirmación al usuario antes de ejecutarla. `title` debe ser el título exacto de la "
         "propuesta: así aparece en el diálogo de permiso. La firma la hace el host con la clave del "
         "usuario; el servicio la verifica."),
-    inputSchema={
+    "inputSchema": {
         "type": "object",
         "properties": {
             "memory_id": {"type": "string", "description": "Id de la memoria (mem_...)."},
@@ -205,7 +117,7 @@ APPROVE_TOOL = types.Tool(
         },
         "required": ["memory_id", "title"],
     },
-)
+}
 
 
 def _approve_local(args: dict) -> dict:
@@ -249,70 +161,64 @@ def _approve_local(args: dict) -> dict:
     return {"status": "error", "message": " ".join(detail[:3])[:500] or f"código {r.returncode}"}
 
 
-def _tool_list(tools: list[types.Tool]) -> list[types.Tool]:
+# --------------------------------------------------------------------------- #
+# Relé
+# --------------------------------------------------------------------------- #
+def _tool_list(tools: list[dict]) -> list[dict]:
     """Tools del servicio más la de aprobación local, si el servicio tiene memorias."""
-    if any(t.name.startswith("memory_") for t in tools):
+    if any(t["name"].startswith("memory_") for t in tools):
         return [*tools, APPROVE_TOOL]
     return list(tools)
 
 
-def _accepts(tools: list[types.Tool], name: str, param: str) -> bool:
-    tool = next((t for t in tools if t.name == name), None)
-    props = (tool.inputSchema or {}).get("properties", {}) if tool else {}
-    return param in props
+def _accepts(tools: list[dict], name: str, param: str) -> bool:
+    tool = next((t for t in tools if t["name"] == name), None)
+    return param in ((tool or {}).get("inputSchema") or {}).get("properties", {})
 
 
-async def _run() -> None:
-    url = config.HTTP_URL
-    server: Server = Server(config.MCP_SERVER_NAME)
+class ShimHandler:
+    """Lo que el shim atiende o modifica antes de reenviar al servicio."""
 
-    headers = {"Authorization": f"Bearer {config.AUTH_TOKEN}"} if config.AUTH_TOKEN else None
-    upstream = Upstream(url, headers)
-    runner = asyncio.create_task(upstream.run())
-    await upstream.wait_ready()
+    def __init__(self, client: McpClient, workspace: str = WORKSPACE, client_name: str | None = CLIENT,
+                 reindex=_reindex_local, approve=_approve_local):
+        self.client, self.workspace, self.client_name = client, workspace, client_name
+        self.reindex, self.approve = reindex, approve
+        self.tools: list[dict] | None = None
 
-    @server.list_tools()
-    async def list_tools() -> list[types.Tool]:
-        # Se exponen tal cual las del servicio (incluyen el parámetro
-        # opcional `workspace`, que el shim rellena automáticamente).
-        return _tool_list(upstream.tools)
+    def _upstream_tools(self, refresh: bool = False) -> list[dict]:
+        if self.tools is None or refresh:
+            self.tools = self.client.request("tools/list").get("tools") or []
+        return self.tools
 
-    @server.call_tool()
-    async def call_tool(name: str, arguments: dict) -> list[types.ContentBlock]:
-        args = dict(arguments or {})
+    def __call__(self, method: str, params: dict):
+        if method == "tools/list":
+            return {"tools": _tool_list(self._upstream_tools(refresh=True))}
+        if method != "tools/call":
+            return NOT_HANDLED
+        name = params.get("name")
+        args = dict(params.get("arguments") or {})
         if name == APPROVE_TOOL_NAME:
-            # La firma vive en el host (clave CNG del usuario), como el reindexado.
-            result = await asyncio.to_thread(_approve_local, args)
-            return [types.TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
+            return text_result(self.approve(args))
         # Inyecta el workspace del shim salvo que ya venga uno explícito.
-        args.setdefault("workspace", WORKSPACE)
-        if CLIENT and _accepts(upstream.tools, name, "client"):
-            args.setdefault("client", CLIENT)
+        args.setdefault("workspace", self.workspace)
+        if self.client_name and _accepts(self._upstream_tools(), name, "client"):
+            args.setdefault("client", self.client_name)
         if name == "reindex_tool":
-            # El servicio en Docker no monta los repos: el reindexado se
-            # hace aquí, en el host, que sí lee el código.
-            ids = await _ledger_begin(upstream, args, client=CLIENT or "shim")
+            # El servicio en Docker no monta los repos: se reindexa aquí, en el host.
+            ids = _ledger_begin(self.client.call_tool, args, client=self.client_name or "shim")
             try:
-                result = await asyncio.to_thread(_reindex_local, args)
+                result = self.reindex(args)
             except Exception as exc:
-                await _ledger_end(upstream, ids, None, error=f"{type(exc).__name__}: {exc}")
+                _ledger_end(self.client.call_tool, ids, None, error=f"{type(exc).__name__}: {exc}")
                 raise
-            await _ledger_end(upstream, ids, result)
-            return [types.TextContent(type="text",
-                                      text=json.dumps(result, ensure_ascii=False))]
-        result = await upstream.call_tool(name, args)
-        return list(result.content)
-
-    opts = server.create_initialization_options()
-    try:
-        async with stdio_server() as (read_stream, write_stream):
-            await server.run(read_stream, write_stream, opts)
-    finally:
-        runner.cancel()
+            _ledger_end(self.client.call_tool, ids, result)
+            return text_result(result)
+        return self.client.request("tools/call", {**params, "arguments": args})
 
 
 def main() -> None:
-    asyncio.run(_run())
+    client = McpClient(config.HTTP_URL, config.AUTH_TOKEN, timeout=_CALL_TIMEOUT_S, retry_for=_READY_TIMEOUT_S)
+    run_relay(client, ShimHandler(client))
 
 
 if __name__ == "__main__":
