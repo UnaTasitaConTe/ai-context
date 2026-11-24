@@ -17,6 +17,7 @@ arquitectura ver `docs/rules.md`; para la línea base de producción, `docs/fase
 │   ├── invalidation_engine/ Invalidation Engine (Fase 5)
 │   ├── graph_engine/       Graph Engine (Fase 6)
 │   ├── kiro/               Hooks y steering de Kiro versionados (Fase 7)
+├── tools/formatear/        Formateador de los hooks de Claude Code y Kiro (independiente de ambos)
 │   ├── migrations/         Migraciones SQLite NNNN_<nombre>.sql
 │   ├── Dockerfile  compose.yml  pyproject.toml  uv.lock
 │   ├── scripts/            index-*, register-project, discover-projects, valkey-acl
