@@ -27,13 +27,11 @@ from typing import Any
 
 import redis
 
-from . import config, core
+from . import config, core, embeddings
+from .embeddings import SemanticUnavailable
 
 log = logging.getLogger("pg_cache_mcp.semantic")
 
-_model = None
-_model_used = 0.0
-_model_lock = threading.Lock()
 _index_lock = threading.Lock()
 _bin: redis.Redis | None = None
 
@@ -79,10 +77,6 @@ ORDER BY n.nspname, c.relname, k.conname, u.ord
 """
 
 
-class SemanticUnavailable(RuntimeError):
-    """Falta fastembed o valkey-search."""
-
-
 # --------------------------------------------------------------------------- #
 # Infraestructura
 # --------------------------------------------------------------------------- #
@@ -95,68 +89,6 @@ def _valkey_bin() -> redis.Redis:
         _bin = redis.Redis.from_url(config.VALKEY_URL, decode_responses=False,
                                     socket_connect_timeout=2, socket_timeout=30)
     return _bin
-
-
-def model():
-    """Carga perezosa del modelo de embeddings local (se descarga tras un tiempo sin uso)."""
-    global _model, _model_used
-    m = _model
-    if m is None:
-        with _model_lock:
-            if _model is None:
-                try:
-                    from fastembed import TextEmbedding
-                except ImportError as exc:
-                    raise SemanticUnavailable(
-                        "fastembed no está instalado (uv sync --extra semantic).") from exc
-                t0 = time.perf_counter()
-                _model = TextEmbedding(config.EMBED_MODEL, cache_dir=config.EMBED_CACHE,
-                                       threads=config.EMBED_THREADS or None)
-                log.info("Modelo %s cargado en %.1fs", config.EMBED_MODEL, time.perf_counter() - t0)
-            m = _model
-    _model_used = time.monotonic()
-    return m
-
-
-def _release_memory() -> None:
-    """Devuelve al sistema la memoria liberada (glibc no lo hace solo con objetos grandes)."""
-    import ctypes
-    import gc
-    gc.collect()
-    try:
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except OSError:  # fuera de Linux/glibc (p. ej. el host Windows)
-        pass
-
-
-def unload_idle(max_idle_s: float, now: float | None = None) -> bool:
-    """Descarga el modelo si lleva más de `max_idle_s` sin usarse. Una llamada en curso
-    conserva su referencia; la siguiente lo recarga."""
-    global _model
-    now = time.monotonic() if now is None else now
-    with _model_lock:
-        if _model is None or now - _model_used < max_idle_s:
-            return False
-        _model = None
-    _release_memory()
-    log.info("Modelo %s descargado tras %.0f min sin uso", config.EMBED_MODEL, max_idle_s / 60)
-    return True
-
-
-def idle_unloader(stop: threading.Event | None = None) -> None:
-    """Hilo del servicio permanente: revisa cada minuto si el modelo está ocioso."""
-    stop = stop or threading.Event()
-    while not stop.wait(60):
-        try:
-            unload_idle(config.EMBED_IDLE_MINUTES * 60)
-        except Exception:  # noqa: BLE001
-            log.exception("idle_unloader")
-
-
-def _embed(texts: list[str]) -> list[bytes]:
-    import numpy as np
-    vecs = list(model().embed(texts, batch_size=32))
-    return [np.asarray(v, dtype=np.float32).tobytes() for v in vecs]
 
 
 def _keys(alias: str) -> dict[str, str]:
@@ -256,7 +188,7 @@ def build_index(database: str | None = None) -> dict[str, Any]:
                 texts.append(t)
                 owners.append((d, i))
         t1 = time.perf_counter()
-        vectors = _embed(texts) if texts else []
+        vectors = embeddings.embed(texts) if texts else []
         t2 = time.perf_counter()
 
         v = _valkey_bin()
@@ -363,7 +295,7 @@ def find_tables(question: str, database: str | None = None, top_k: int = 5,
         flt = "(@schema:{" + _TAG_ESCAPE.sub(r"\\\1", schema) + "})"
     k = min(int(meta.get("chunks") or _MAX_KNN), _MAX_KNN)
     t0 = time.perf_counter()
-    qvec = _embed([question])[0]
+    qvec = embeddings.embed([question])[0]
     raw = _valkey_bin().execute_command(
         "FT.SEARCH", keys["index"], f"{flt}=>[KNN {k} @emb $vec AS dist]",
         "PARAMS", "2", "vec", qvec, "RETURN", "2", "table", "dist",
@@ -399,12 +331,3 @@ def find_tables(question: str, database: str | None = None, top_k: int = 5,
     if built:
         out["index_built"] = {k2: built[k2] for k2 in ("tables", "chunks", "timing_ms")}
     return out
-
-
-def warm() -> None:
-    """Precarga el modelo (hilo de arranque del servicio permanente)."""
-    try:
-        model()
-        _embed(["calentamiento"])
-    except Exception:
-        log.exception("No se pudo precargar el modelo de embeddings")

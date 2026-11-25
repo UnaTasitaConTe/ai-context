@@ -1,5 +1,4 @@
 """Servidor MCP: PostgreSQL de solo lectura con caché en Valkey e índice semántico del esquema."""
-import hmac
 import logging
 import sys
 import threading
@@ -9,7 +8,8 @@ import redis
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import config, core, semantic
+from . import cache, config, core, embeddings, semantic
+from .auth import BearerAuthMiddleware
 
 log = logging.getLogger("pg_cache_mcp.server")
 mcp = FastMCP(
@@ -31,7 +31,7 @@ def _safe(fn, *args, **kwargs) -> dict:
         return fn(*args, **kwargs)
     except core.QueryRejected as exc:
         return {"status": "invalid_argument", "message": str(exc)}
-    except semantic.SemanticUnavailable as exc:
+    except embeddings.SemanticUnavailable as exc:
         return {"status": "unavailable", "message": str(exc)}
     except redis.ResponseError as exc:
         # Errores de Valkey (p. ej. ACL o índice): no contienen credenciales.
@@ -125,36 +125,7 @@ def pg_cache_invalidate(sql: str | None = None, params: list | None = None,
 @mcp.tool()
 def pg_cache_stats() -> dict:
     """Aciertos/fallos acumulados de la caché y ratio de aciertos."""
-    return _safe(core.stats)
-
-
-class BearerAuthMiddleware:
-    """ASGI: exige `Authorization: Bearer <token>` salvo en /healthz."""
-
-    def __init__(self, app, token: str):
-        self.app = app
-        self._token = token.encode()
-
-    async def _respond(self, send, status, body, headers=()):
-        await send({"type": "http.response.start", "status": status,
-                    "headers": [(b"content-type", b"application/json"), *headers]})
-        await send({"type": "http.response.body", "body": body})
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        if scope.get("path") == "/healthz":
-            await self._respond(send, 200, b'{"status":"ok"}')
-            return
-        supplied = next((v for k, v in scope.get("headers", []) if k == b"authorization"), b"")
-        prefix = b"Bearer "
-        if not (supplied.startswith(prefix)
-                and hmac.compare_digest(supplied[len(prefix):], self._token)):
-            await self._respond(send, 401, b'{"error":"unauthorized"}',
-                                headers=[(b"www-authenticate", b'Bearer realm="postgres-cache"')])
-            return
-        await self.app(scope, receive, send)
+    return _safe(cache.stats)
 
 
 def main():
@@ -168,9 +139,9 @@ def main():
                  "streamable-http. Defínalo en .env.")
     import uvicorn
     if config.EMBED_WARM_ON_START:
-        threading.Thread(target=semantic.warm, name="embed-warm", daemon=True).start()
+        threading.Thread(target=embeddings.warm, name="embed-warm", daemon=True).start()
     if config.EMBED_IDLE_MINUTES > 0:
-        threading.Thread(target=semantic.idle_unloader, name="embed-unloader", daemon=True).start()
+        threading.Thread(target=embeddings.idle_unloader, name="embed-unloader", daemon=True).start()
     app = BearerAuthMiddleware(mcp.streamable_http_app(), config.AUTH_TOKEN)
     uvicorn.run(app, host=config.HTTP_HOST, port=config.HTTP_PORT, log_level="info")
 

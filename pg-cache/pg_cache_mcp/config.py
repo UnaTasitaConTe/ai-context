@@ -54,6 +54,10 @@ DEFAULT_TTL = int(os.getenv("PG_MCP_DEFAULT_TTL", "3600"))     # 1 h
 MAX_TTL = int(os.getenv("PG_MCP_MAX_TTL", "86400"))            # 24 h
 MAX_ROWS = int(os.getenv("PG_MCP_MAX_ROWS", "500"))
 STATEMENT_TIMEOUT_MS = int(os.getenv("PG_MCP_STATEMENT_TIMEOUT_MS", "15000"))
+POOL_MIN_SIZE = int(os.getenv("PG_MCP_POOL_MIN_SIZE", "1"))
+POOL_MAX_SIZE = int(os.getenv("PG_MCP_POOL_MAX_SIZE", "3"))
+POOL_MAX_IDLE_S = int(os.getenv("PG_MCP_POOL_MAX_IDLE_S", "600"))
+POOL_MAX_LIFETIME_S = int(os.getenv("PG_MCP_POOL_MAX_LIFETIME_S", "1800"))
 MAX_CACHE_BYTES = int(os.getenv("PG_MCP_MAX_CACHE_BYTES", str(1_000_000)))
 MAX_SQL_CHARS = int(os.getenv("PG_MCP_MAX_SQL_CHARS", "5000"))
 
