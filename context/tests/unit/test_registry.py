@@ -75,3 +75,23 @@ def test_make_id_evita_duplicados():
 def test_slugify_conserva_el_id_historico_de_carpetas_con_url_encoding():
     """Documenta el id real de projects.json para la carpeta con %20/%28."""
     assert registry._slugify("DbReports%20%28ReadOnly%29") == "dbreports-20-28readonly-29"
+
+
+def test_discover_funciona_con_rutas_reales(tmp_path):
+    (tmp_path / "api" / ".git").mkdir(parents=True)
+    (tmp_path / "api" / "src").mkdir()
+    (tmp_path / "api" / "src" / "package.json").write_text("{}")   # subproyecto: no se registra
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "package.json").write_text("{}")
+    (tmp_path / "grupo" / "app").mkdir(parents=True)
+    (tmp_path / "grupo" / "app" / "Api.csproj").write_text("")
+    (tmp_path / ".oculta" / "x").mkdir(parents=True)
+    (tmp_path / ".oculta" / "x" / "package.json").write_text("{}")
+    (tmp_path / "node_modules" / "y").mkdir(parents=True)
+    (tmp_path / "node_modules" / "y" / "package.json").write_text("{}")
+
+    found = {p["id"]: p for p in registry.discover(tmp_path)}
+
+    assert set(found) == {"api", "web", "app"}
+    assert (found["api"]["tech"], found["web"]["tech"], found["app"]["tech"]) == ("git", "node", "dotnet")
+    assert found["api"]["git"] is True and found["app"]["projects"] == ["Api.csproj"]

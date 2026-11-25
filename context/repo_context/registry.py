@@ -115,15 +115,18 @@ def is_reparse_point(path: Path) -> bool:
             return False
 
 
+def _fs_path(path) -> Path:
+    """Ruta usable contra el filesystem. En el host Windows, PureWindowsPath no tiene
+    exists()/iterdir(): se usa una ruta real (misma cadena, sin resolver)."""
+    normalized = normalize(path)
+    return Path(str(normalized)) if os.name == "nt" else normalized
+
+
 def validate_path(path, root: Path | None = None) -> Path:
     """Valida que `path` exista y esté dentro de la raíz; devuelve la ruta
     normalizada o lanza ValueError con un mensaje claro."""
     root = normalize(root or REPOSITORY_ROOT)
-    candidate = normalize(path)
-    if os.name == "nt":
-        # En el host Windows, PureWindowsPath no tiene exists()/iterdir(): se usa una ruta real
-        # (misma cadena, sin resolver contra el filesystem).
-        candidate = Path(str(candidate))
+    candidate = _fs_path(path)
     if not candidate.exists():
         raise ValueError(f"La ruta no existe: {candidate}")
     if not candidate.is_dir():
@@ -237,7 +240,7 @@ def discover(root: Path | None = None) -> list[dict]:
     No desciende dentro de una carpeta ya reconocida como raíz de proyecto,
     de modo que las subcarpetas de una solución no se registran por separado.
     """
-    root = normalize(root or REPOSITORY_ROOT)
+    root = _fs_path(root or REPOSITORY_ROOT)
     found: list[dict] = []
     used_ids: set[str] = set()
 
