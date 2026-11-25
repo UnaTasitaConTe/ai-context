@@ -209,6 +209,12 @@ def run_relay(client: McpClient, handler=None, stdin=None, stdout=None, workers:
         stdout = sys.stdout
     out_lock = threading.Lock()
 
+    def initialize(params: dict) -> dict:
+        client.init_params = params or client.init_params
+        return client.connect()
+
+    builtin = {"initialize": initialize, "ping": lambda params: {}}   # métodos que el relé atiende solo
+
     def send(msg: dict) -> None:
         line = json.dumps(msg, ensure_ascii=False)
         with out_lock:
@@ -218,11 +224,8 @@ def run_relay(client: McpClient, handler=None, stdin=None, stdout=None, workers:
     def answer(msg: dict) -> None:
         rid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
         try:
-            if method == "initialize":
-                client.init_params = params or client.init_params
-                result = client.connect()
-            elif method == "ping":
-                result = {}
+            if method in builtin:
+                result = builtin[method](params)
             else:
                 result = handler(method, params) if handler else NOT_HANDLED
                 if result is NOT_HANDLED:

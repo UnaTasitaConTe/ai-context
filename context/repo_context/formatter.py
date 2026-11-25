@@ -86,20 +86,37 @@ def _eligible(path: Path) -> bool:
 # .editorconfig (subconjunto: trim_trailing_whitespace, insert_final_newline,
 # end_of_line; secciones [*], [*.ext] y [*.{a,b}])
 # --------------------------------------------------------------------------- #
-def _editorconfig(path: Path) -> dict:
-    import fnmatch
-    props: dict = {}
+def _editorconfig_chain(path: Path) -> list[Path]:
+    """`.editorconfig` desde la carpeta del archivo hacia arriba, hasta `root = true`."""
     chain = []
     for d in [path.parent, *path.parent.parents]:
         ec = d / ".editorconfig"
-        if ec.is_file():
-            chain.append(ec)
-            try:
-                if re.search(r"(?im)^\s*root\s*=\s*true", ec.read_text(encoding="utf-8", errors="ignore")):
-                    break
-            except OSError:
+        if not ec.is_file():
+            continue
+        chain.append(ec)
+        try:
+            if re.search(r"(?im)^\s*root\s*=\s*true", ec.read_text(encoding="utf-8", errors="ignore")):
                 break
-    for ec in reversed(chain):  # el más cercano gana
+        except OSError:
+            break
+    return chain
+
+
+def _section_patterns(section: str) -> list[str]:
+    m = re.fullmatch(r"(.*)\{([^}]*)\}(.*)", section)
+    if not m:
+        return [section]
+    return [m.group(1) + alt + m.group(3) for alt in m.group(2).split(",")]
+
+
+def _section_matches(section: str, name: str) -> bool:
+    import fnmatch
+    return any(fnmatch.fnmatch(name, p.lstrip("*/") if "/" in p else p) for p in _section_patterns(section))
+
+
+def _editorconfig(path: Path) -> dict:
+    props: dict = {}
+    for ec in reversed(_editorconfig_chain(path)):  # el más cercano gana
         section = None
         try:
             lines = ec.read_text(encoding="utf-8", errors="ignore").splitlines()
@@ -111,14 +128,7 @@ def _editorconfig(path: Path) -> dict:
                 continue
             if s.startswith("[") and s.endswith("]"):
                 section = s[1:-1]
-                continue
-            if section is None or "=" not in s:
-                continue
-            pats = [section]
-            m = re.fullmatch(r"(.*)\{([^}]*)\}(.*)", section)
-            if m:
-                pats = [m.group(1) + alt + m.group(3) for alt in m.group(2).split(",")]
-            if any(fnmatch.fnmatch(path.name, p.lstrip("*/") if "/" in p else p) for p in pats):
+            elif section is not None and "=" in s and _section_matches(section, path.name):
                 k, v = (x.strip().lower() for x in s.split("=", 1))
                 props[k] = v
     return props
@@ -127,55 +137,76 @@ def _editorconfig(path: Path) -> dict:
 # --------------------------------------------------------------------------- #
 # Normalización de espacios
 # --------------------------------------------------------------------------- #
+def _cs_multiline(text: str, lines: list[str]) -> bool:
+    if '"""' in text:
+        return True
+    return any('@"' in ln and ln.count('"') % 2 == 1 for ln in lines)
+
+
+def _js_multiline(text: str, lines: list[str]) -> bool:
+    return any(ln.count("`") % 2 == 1 for ln in lines)
+
+
+def _py_multiline(text: str, lines: list[str]) -> bool:
+    return '"""' in text or "'''" in text
+
+
+_LITERAL_GUARDS = {
+    ".cs": _cs_multiline,
+    **dict.fromkeys((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"), _js_multiline),
+    **dict.fromkeys((".py", ".pyi"), _py_multiline),
+}
+
+
 def _has_multiline_literal(ext: str, lines: list[str]) -> bool:
     """Heurística conservadora: si puede haber literales multilínea, no se tocan
     espacios ni líneas en blanco internas (podrían ser parte del literal)."""
-    text = "\n".join(lines)
-    if ext == ".cs":
-        if '"""' in text:
-            return True
-        return any('@"' in ln and ln.count('"') % 2 == 1 for ln in lines)
-    if ext in {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}:
-        return any(ln.count("`") % 2 == 1 for ln in lines)
-    if ext in {".py", ".pyi"}:
-        return '"""' in text or "'''" in text
-    return False
+    guard = _LITERAL_GUARDS.get(ext)
+    return guard("\n".join(lines), lines) if guard else False
+
+
+def _detect_eol(text: str, ec: dict) -> str:
+    if ec.get("end_of_line") in ("lf", "crlf"):
+        return "\n" if ec["end_of_line"] == "lf" else "\r\n"
+    return "\r\n" if text.count("\r\n") * 2 > text.count("\n") else "\n"
+
+
+def _trim_trailing(lines: list[str], ext: str) -> list[str]:
+    out = []
+    for i, ln in enumerate(lines):
+        stripped = ln.rstrip(" \t")
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        # Markdown: dos o más espacios al final seguidos de texto son un
+        # salto de línea duro; se conservan (normalizados a dos).
+        hard_break = ext in _MD_EXTS and stripped and nxt and ln.endswith("  ")
+        out.append(stripped + "  " if hard_break else stripped)
+    return out
+
+
+def _tidy_braces(lines: list[str]) -> list[str]:
+    out = []
+    for ln in lines:
+        blank = not ln.strip()
+        if blank and out and not out[-1].strip():
+            continue                      # colapsa líneas en blanco repetidas
+        if blank and out and out[-1].strip() in ("{", "[", "("):
+            continue                      # sin blanco tras llave de apertura
+        if ln.strip() and re.fullmatch(r"[}\])]+[;,)]*", ln.strip()):
+            while out and not out[-1].strip():
+                out.pop()                 # sin blanco antes de llave de cierre
+        out.append(ln)
+    return out
 
 
 def normalize(text: str, ext: str, ec: dict, roslyn_done: bool) -> str:
-    eol = "\r\n" if text.count("\r\n") * 2 > text.count("\n") else "\n"
-    if ec.get("end_of_line") in ("lf", "crlf"):
-        eol = "\n" if ec["end_of_line"] == "lf" else "\r\n"
+    eol = _detect_eol(text, ec)
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     guarded = _has_multiline_literal(ext, lines)
 
-    trim = ec.get("trim_trailing_whitespace", "true") != "false" and not guarded and not roslyn_done
-    if trim:
-        out = []
-        for i, ln in enumerate(lines):
-            stripped = ln.rstrip(" \t")
-            nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
-            # Markdown: dos o más espacios al final seguidos de texto son un
-            # salto de línea duro; se conservan (normalizados a dos).
-            if ext in _MD_EXTS and stripped and nxt and ln.endswith("  "):
-                out.append(stripped + "  ")
-            else:
-                out.append(stripped)
-        lines = out
-
+    if ec.get("trim_trailing_whitespace", "true") != "false" and not guarded and not roslyn_done:
+        lines = _trim_trailing(lines, ext)
     if ext in _BRACE_EXTS and not guarded:
-        out = []
-        for ln in lines:
-            blank = not ln.strip()
-            if blank and out and not out[-1].strip():
-                continue                      # colapsa líneas en blanco repetidas
-            if blank and out and out[-1].strip() in ("{", "[", "("):
-                continue                      # sin blanco tras llave de apertura
-            if ln.strip() and re.fullmatch(r"[}\])]+[;,)]*", ln.strip()):
-                while out and not out[-1].strip():
-                    out.pop()                 # sin blanco antes de llave de cierre
-            out.append(ln)
-        lines = out
+        lines = _tidy_braces(lines)
 
     while lines and not lines[-1].strip():
         lines.pop()                           # líneas en blanco al final
@@ -282,16 +313,21 @@ def cmd_flush() -> None:
             pass
 
 
+def cmd_files() -> None:
+    """Uso manual: formatear las rutas dadas."""
+    for r in format_files([Path(p).resolve() for p in sys.argv[2:]]):
+        print(json.dumps(r, ensure_ascii=False))
+
+
+_COMMANDS = {"record": cmd_record, "flush": cmd_flush, "files": cmd_files}
+
+
 def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
-        if mode == "record":
-            cmd_record()
-        elif mode == "flush":
-            cmd_flush()
-        elif mode == "files":                 # uso manual: formatear rutas dadas
-            for r in format_files([Path(p).resolve() for p in sys.argv[2:]]):
-                print(json.dumps(r, ensure_ascii=False))
+        command = _COMMANDS.get(mode)
+        if command:
+            command()
     except Exception as exc:                  # el hook nunca debe fallar
         _log({"event": "error", "mode": mode, "error": repr(exc)[:300]})
     sys.exit(0)

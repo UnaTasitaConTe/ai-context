@@ -12,6 +12,7 @@ import json
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from shared import db
@@ -78,6 +79,57 @@ def _row(cur, row) -> dict:
     return {d[0]: v for d, v in zip(cur.description, row)}
 
 
+def _validate_reserve(idempotency_key, operation_type, op_class) -> None:
+    if not isinstance(idempotency_key, str) or not 0 < len(idempotency_key) <= MAX_KEY:
+        raise LedgerError("invalid_argument", f"'idempotency_key' debe tener entre 1 y {MAX_KEY} caracteres.")
+    if not isinstance(operation_type, str) or not _TYPE_RE.match(operation_type):
+        raise LedgerError("invalid_argument", "'operation_type' debe cumplir [a-z0-9_.:-]{1,64}.")
+    if op_class not in CLASSES:
+        raise LedgerError("invalid_argument", f"'op_class' debe ser uno de {', '.join(CLASSES)}.")
+
+
+def _can_retry(op: dict) -> bool:
+    return op["state"] == "abandoned" or (op["state"] == "failed" and op["op_class"] != "non_idempotent")
+
+
+def _reconciliation_message(op: dict) -> str:
+    if op["op_class"] == "verifiable" and op["state"] == "unknown":
+        return "Operación verifiable en unknown: compruebe el estado real y use ledger_resolve_tool."
+    return ("Operación non_idempotent: solo una persona la resuelve "
+            "(.\\ai-context.ps1 ledger -Operation <id> -Resolve ...).")
+
+
+def _check_resolvable(actor: str, op: dict) -> None:
+    if actor == "client" and not (op["state"] == "unknown" and op["op_class"] == "verifiable"):
+        raise LedgerError("not_allowed", "El cliente solo resuelve operaciones verifiable en unknown.")
+    if actor == "human" and op["state"] not in ("unknown", "failed"):
+        raise LedgerError("not_allowed", f"La operación está en '{op['state']}'; no requiere resolución.")
+
+
+def _history_filters(scope, state, operation_type, attention) -> tuple[list[str], list]:
+    filters = ((scope is not None, "scope = ?", scope),
+               (bool(state), "state = ?", state),
+               (bool(operation_type), "operation_type = ?", operation_type))
+    where = [clause for active, clause, _ in filters if active]
+    args = [value for active, _, value in filters if active]
+    if attention:
+        where.append("(state = 'unknown' OR (state = 'failed' AND op_class = 'non_idempotent'))")
+    return where, args
+
+
+@dataclass(frozen=True)
+class _ReserveRequest:
+    scope: str
+    idempotency_key: str
+    operation_type: str
+    op_class: str
+    request_hash: str
+    lease_ms: int
+    holder: str | None
+    client: str | None
+    summary: str | None
+
+
 class Ledger:
     def __init__(self, path=None, clock: Callable[[], int] | None = None):
         self.path = path
@@ -118,6 +170,12 @@ class Ledger:
         cur = conn.execute("SELECT * FROM attempt WHERE id = ?", (attempt_id,))
         row = cur.fetchone()
         return _row(cur, row) if row else None
+
+    def _find(self, conn, scope, idempotency_key, operation_id) -> dict | None:
+        if not operation_id:
+            return self._op(conn, "scope = ? AND idempotency_key = ?", (scope, idempotency_key))
+        op = self._op(conn, "id = ?", (operation_id,))
+        return None if op and scope is not None and op["scope"] != scope else op
 
     def _expire_due(self, conn, now: int) -> int:
         """Leases vencidos: `safe` pasa a abandoned; el resto, a unknown."""
@@ -166,47 +224,45 @@ class Ledger:
     def reserve(self, scope: str, idempotency_key: str, operation_type: str, op_class: str,
                 request: Any = None, lease_seconds: int = 300, summary: str | None = None,
                 client: str | None = None, holder: str | None = None) -> dict:
-        if not isinstance(idempotency_key, str) or not 0 < len(idempotency_key) <= MAX_KEY:
-            raise LedgerError("invalid_argument", f"'idempotency_key' debe tener entre 1 y {MAX_KEY} caracteres.")
-        if not isinstance(operation_type, str) or not _TYPE_RE.match(operation_type):
-            raise LedgerError("invalid_argument", "'operation_type' debe cumplir [a-z0-9_.:-]{1,64}.")
-        if op_class not in CLASSES:
-            raise LedgerError("invalid_argument", f"'op_class' debe ser uno de {', '.join(CLASSES)}.")
+        _validate_reserve(idempotency_key, operation_type, op_class)
         lease_ms = _lease_ms(lease_seconds)
-        rh = request_hash(request)
+        r = _ReserveRequest(scope, idempotency_key, operation_type, op_class, request_hash(request),
+                            lease_ms, holder, client, summary)
 
         def fn(conn, now):
             op = self._op(conn, "scope = ? AND idempotency_key = ?", (scope, idempotency_key))
             if op is None:
-                op = {"id": _new_id("op"), "fence": 0, "state": None}
-                conn.execute(
-                    "INSERT INTO operation (id, scope, idempotency_key, operation_type, op_class, request_hash, "
-                    "state, fence, client, summary, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'reserved', 0, ?, ?, ?, ?)",
-                    (op["id"], scope, idempotency_key, operation_type, op_class, rh,
-                     _clip(client, 64), _clip(summary, MAX_SUMMARY), now, now))
-                return self._new_attempt(conn, op, now, lease_ms, holder, retry=False)
-            base = {"operation_id": op["id"], "state": op["state"]}
-            if (op["request_hash"], op["operation_type"], op["op_class"]) != (rh, operation_type, op_class):
-                return {"decision": "conflict", **base,
-                        "message": "La misma idempotency_key ya se usó con otro request, tipo o clase."}
-            if op["state"] in LIVE:
-                att = self._attempt(conn, op["current_attempt"])
-                return {"decision": "in_progress", **base, "attempt_no": att["attempt_no"],
-                        "lease_expires_at": att["lease_expires_at"], "holder": att["holder"]}
-            if op["state"] == "succeeded":
-                return {"decision": "already_succeeded", **base, "result": op["result"]}
-            if op["state"] == "abandoned" or (op["state"] == "failed" and op["op_class"] != "non_idempotent"):
-                if client:
-                    conn.execute("UPDATE operation SET client = ? WHERE id = ?", (_clip(client, 64), op["id"]))
-                return self._new_attempt(conn, op, now, lease_ms, holder, retry=True)
-            return {"decision": "needs_reconciliation", **base,
-                    "message": ("Operación verifiable en unknown: compruebe el estado real y use ledger_resolve_tool."
-                                if op["op_class"] == "verifiable" and op["state"] == "unknown" else
-                                "Operación non_idempotent: solo una persona la resuelve "
-                                "(.\\ai-context.ps1 ledger -Operation <id> -Resolve ...).")}
+                return self._reserve_new(conn, now, r)
+            return self._reserve_existing(conn, now, op, r)
 
         return self._tx(fn)
+
+    def _reserve_new(self, conn, now: int, r: _ReserveRequest) -> dict:
+        op = {"id": _new_id("op"), "fence": 0, "state": None}
+        conn.execute(
+            "INSERT INTO operation (id, scope, idempotency_key, operation_type, op_class, request_hash, "
+            "state, fence, client, summary, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'reserved', 0, ?, ?, ?, ?)",
+            (op["id"], r.scope, r.idempotency_key, r.operation_type, r.op_class, r.request_hash,
+             _clip(r.client, 64), _clip(r.summary, MAX_SUMMARY), now, now))
+        return self._new_attempt(conn, op, now, r.lease_ms, r.holder, retry=False)
+
+    def _reserve_existing(self, conn, now: int, op: dict, r: _ReserveRequest) -> dict:
+        base = {"operation_id": op["id"], "state": op["state"]}
+        if (op["request_hash"], op["operation_type"], op["op_class"]) != (r.request_hash, r.operation_type, r.op_class):
+            return {"decision": "conflict", **base,
+                    "message": "La misma idempotency_key ya se usó con otro request, tipo o clase."}
+        if op["state"] in LIVE:
+            att = self._attempt(conn, op["current_attempt"])
+            return {"decision": "in_progress", **base, "attempt_no": att["attempt_no"],
+                    "lease_expires_at": att["lease_expires_at"], "holder": att["holder"]}
+        if op["state"] == "succeeded":
+            return {"decision": "already_succeeded", **base, "result": op["result"]}
+        if _can_retry(op):
+            if r.client:
+                conn.execute("UPDATE operation SET client = ? WHERE id = ?", (_clip(r.client, 64), op["id"]))
+            return self._new_attempt(conn, op, now, r.lease_ms, r.holder, retry=True)
+        return {"decision": "needs_reconciliation", **base, "message": _reconciliation_message(op)}
 
     def start(self, scope: str | None, attempt_id: str, fencing_token: int,
               lease_seconds: int | None = None) -> dict:
@@ -278,10 +334,7 @@ class Ledger:
             op = self._op(conn, "id = ?", (operation_id,)) if isinstance(operation_id, str) else None
             if not op or (scope is not None and op["scope"] != scope):
                 raise LedgerError("not_found", "La operación no existe en este scope.")
-            if actor == "client" and not (op["state"] == "unknown" and op["op_class"] == "verifiable"):
-                raise LedgerError("not_allowed", "El cliente solo resuelve operaciones verifiable en unknown.")
-            if actor == "human" and op["state"] not in ("unknown", "failed"):
-                raise LedgerError("not_allowed", f"La operación está en '{op['state']}'; no requiere resolución.")
+            _check_resolvable(actor, op)
             conn.execute("UPDATE operation SET state = ?, updated_at = ? WHERE id = ?", (outcome, now, op["id"]))
             if op["current_attempt"]:
                 # Un intento que terminó en failed conserva su estado; solo se cierra el incierto.
@@ -302,12 +355,7 @@ class Ledger:
             raise LedgerError("invalid_argument", "Indique 'idempotency_key' u 'operation_id'.")
 
         def fn(conn, now):
-            if operation_id:
-                op = self._op(conn, "id = ?", (operation_id,))
-                if op and scope is not None and op["scope"] != scope:
-                    op = None
-            else:
-                op = self._op(conn, "scope = ? AND idempotency_key = ?", (scope, idempotency_key))
+            op = self._find(conn, scope, idempotency_key, operation_id)
             if not op:
                 return None
             cur = conn.execute("SELECT id, attempt_no, fencing_token, state, holder, lease_expires_at, created_at, "
@@ -329,18 +377,7 @@ class Ledger:
             raise LedgerError("invalid_argument", f"'state' debe ser uno de {', '.join(STATES)}.")
         limit = max(1, min(int(limit), MAX_PAGE))
         offset = max(0, int(offset))
-        where, args = [], []
-        if scope is not None:
-            where.append("scope = ?")
-            args.append(scope)
-        if state:
-            where.append("state = ?")
-            args.append(state)
-        if operation_type:
-            where.append("operation_type = ?")
-            args.append(operation_type)
-        if attention:
-            where.append("(state = 'unknown' OR (state = 'failed' AND op_class = 'non_idempotent'))")
+        where, args = _history_filters(scope, state, operation_type, attention)
         sql = ("SELECT id, scope, idempotency_key, operation_type, op_class, state, fence, client, summary, "
                "created_at, updated_at FROM operation"
                + (" WHERE " + " AND ".join(where) if where else "")

@@ -173,24 +173,47 @@ def _is_project_root(markers: dict) -> bool:
     )
 
 
+_TECH_BY_MARKER = {
+    "package.json": "node",
+    "pyproject.toml": "python",
+    "setup.py": "python",
+    "requirements.txt": "python",
+    "go.mod": "go",
+    "pom.xml": "java",
+    "build.gradle": "java",
+    "cargo.toml": "rust",
+}
+
+
 def _detect_tech(markers: dict) -> str:
     if markers["solutions"] or markers["projects"]:
         return "dotnet"
     for marker in markers["markers"]:
-        low = marker.lower()
-        if low == "package.json":
-            return "node"
-        if low in ("pyproject.toml", "setup.py", "requirements.txt"):
-            return "python"
-        if low == "go.mod":
-            return "go"
-        if low in ("pom.xml", "build.gradle"):
-            return "java"
-        if low == "cargo.toml":
-            return "rust"
-    if markers["git"]:
-        return "git"
-    return "unknown"
+        tech = _TECH_BY_MARKER.get(marker.lower())
+        if tech:
+            return tech
+    return "git" if markers["git"] else "unknown"
+
+
+def _project_entry(root: Path, markers: dict, project_id: str, name: str | None = None) -> dict:
+    return {
+        "id": project_id,
+        "name": name or unquote(root.name),
+        "root": str(root),
+        "tech": _detect_tech(markers),
+        "git": markers["git"],
+        "solutions": markers["solutions"],
+        "projects": markers["projects"],
+        "enabled": True,
+    }
+
+
+def _skip_child(child: Path, root: Path) -> bool:
+    if child.name.startswith("."):
+        return True  # carpetas ocultas (incluye la propia herramienta .ai-context)
+    if child.name.lower() in EXCLUDED_DIRS:
+        return True
+    return is_reparse_point(child) and not is_within_root(child, root)  # no seguir junctions hacia afuera
 
 
 def _slugify(name: str) -> str:
@@ -225,18 +248,7 @@ def discover(root: Path | None = None) -> list[dict]:
         if current != root and _is_project_root(markers):
             project_id = _make_id(current, used_ids)
             used_ids.add(project_id)
-            found.append(
-                {
-                    "id": project_id,
-                    "name": unquote(current.name),
-                    "root": str(current),
-                    "tech": _detect_tech(markers),
-                    "git": markers["git"],
-                    "solutions": markers["solutions"],
-                    "projects": markers["projects"],
-                    "enabled": True,
-                }
-            )
+            found.append(_project_entry(current, markers, project_id))
             return  # no descender: evita registrar subproyectos internos
         try:
             children = sorted(
@@ -245,13 +257,8 @@ def discover(root: Path | None = None) -> list[dict]:
         except OSError:
             return
         for child in children:
-            if child.name.startswith("."):
-                continue  # carpetas ocultas (incluye la propia herramienta .ai-context)
-            if child.name.lower() in EXCLUDED_DIRS:
-                continue
-            if is_reparse_point(child) and not is_within_root(child, root):
-                continue  # no seguir junctions hacia afuera
-            walk(child, depth + 1)
+            if not _skip_child(child, root):
+                walk(child, depth + 1)
 
     walk(root, 0)
     return found
@@ -330,16 +337,7 @@ def register(path, name: str | None = None, root: Path | None = None) -> dict:
         return {"status": "exists", "project": existing}
     markers = _dir_markers(project_root)
     used_ids = {p["id"] for p in registry["projects"]}
-    project = {
-        "id": _make_id(project_root, used_ids),
-        "name": name or unquote(project_root.name),
-        "root": str(project_root),
-        "tech": _detect_tech(markers),
-        "git": markers["git"],
-        "solutions": markers["solutions"],
-        "projects": markers["projects"],
-        "enabled": True,
-    }
+    project = _project_entry(project_root, markers, _make_id(project_root, used_ids), name)
     registry["projects"].append(project)
     save_registry(registry)
     return {"status": "registered", "project": project}

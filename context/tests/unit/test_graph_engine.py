@@ -143,6 +143,19 @@ def test_extract_ignora_otros_lenguajes():
     assert extract("README.md", "# x") is None
 
 
+@pytest.mark.parametrize("path,lang", [
+    ("A.cs", "csharp"), ("A.CS", "csharp"), ("a.tsx", "typescript"), ("a.mjs", "typescript"),
+    ("a.d.ts", "typescript"), ("q.graphql", "graphql"), ("q.gql", "graphql"),
+])
+def test_extract_despacha_por_extension(path, lang):
+    assert extract(path, "").lang == lang
+
+
+@pytest.mark.parametrize("path", ["Makefile", "a.csx", "a.cs.bak", "dir.cs/archivo"])
+def test_extract_sin_extractor_devuelve_none(path):
+    assert extract(path, "") is None
+
+
 # --------------------------------------------------------------------------- #
 # Construcción y resolución
 # --------------------------------------------------------------------------- #
