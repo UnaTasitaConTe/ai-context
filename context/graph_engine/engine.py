@@ -2,7 +2,8 @@
 
 SQLite es la fuente de verdad; la proyección en Valkey (aristas entrantes por nodo) acelera
 el análisis de impacto y, si falla, las consultas usan SQLite. No depende de MCP ni de
-Valkey directamente: recibe `source` (fragmentos del índice) y `projection` inyectados.
+Valkey directamente: recibe `source` (fragmentos del índice), `projection` y, opcional, `facts_cache`
+(hechos de extracción por archivo) inyectados.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from typing import Callable, Protocol
 from shared import db
 
 from .build import EDGE_TYPES, GraphBuilder
-from .extract import extract
+from .extract import FileFacts, extract, extractor_version
 
 APPROX_NOTICE = ("Grafo aproximado: se extrae con expresiones regulares (sin compilador) a partir del índice; "
                  "las aristas 'low' son ambiguas o heurísticas. Verifique en el código antes de decidir.")
@@ -48,16 +49,27 @@ class GraphProjection(Protocol):
     def drop(self, project: str) -> None: ...
 
 
+class FactsCache(Protocol):
+    """Hechos de extracción por archivo, válidos mientras no cambie el `sha256`, `is_test` ni `version`."""
+
+    def get_many(self, project: str, version: str, files: list[dict]) -> dict[str, FileFacts]: ...
+
+    def put_many(self, project: str, version: str, entries: list[tuple[dict, FileFacts]]) -> None: ...
+
+    def drop(self, project: str) -> None: ...
+
+
 def _edge_member(src: str, etype: str, conf: str, path: str, line: int) -> str:
     return json.dumps([src, etype, conf, path, line], ensure_ascii=False, separators=(",", ":"))
 
 
 class GraphEngine:
     def __init__(self, path=None, source: GraphSource | None = None, projection: GraphProjection | None = None,
-                 clock: Callable[[], int] | None = None):
+                 clock: Callable[[], int] | None = None, facts_cache: FactsCache | None = None):
         self.path = path
         self.source = source
         self.projection = projection
+        self.facts_cache = facts_cache
         self.clock = clock or (lambda: int(time.time() * 1000))
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
@@ -122,19 +134,48 @@ class GraphEngine:
                     self.projection.drop(p)
                 except Exception:  # noqa: BLE001
                     pass
+        if self.facts_cache is not None:
+            for p in victims:
+                try:
+                    self.facts_cache.drop(p)
+                except Exception:  # noqa: BLE001
+                    pass
         return victims
+
+    def _cached_facts(self, project: str, files: list[dict]) -> dict[str, FileFacts]:
+        """Hechos ya extraídos de archivos sin cambios; si la caché falla, se extrae todo."""
+        if self.facts_cache is None:
+            return {}
+        try:
+            return self.facts_cache.get_many(project, extractor_version(), files)
+        except Exception:  # noqa: BLE001 - la caché es un acelerador, no la fuente de verdad
+            return {}
+
+    def _store_facts(self, project: str, fresh: list[tuple[dict, FileFacts]]) -> None:
+        if self.facts_cache is None or not fresh:
+            return
+        try:
+            self.facts_cache.put_many(project, extractor_version(), fresh)
+        except Exception:  # noqa: BLE001
+            pass
 
     def build(self, project: str, index_version: str | None = None) -> dict:
         t0 = time.time()
         files = self.source.files(project)
         if files is None:
             raise GraphError("index_unavailable", f"El índice del proyecto {project} no está disponible.")
-        facts, shas = [], {}
+        facts, shas, fresh = [], {}, []
+        cached = self._cached_facts(project, files)
         for f in files:
-            fx = extract(f["path"], f["text"], bool(f.get("is_test")))
+            fx = cached.get(f["path"])
+            if fx is None:
+                fx = extract(f["path"], f["text"], bool(f.get("is_test")))
+                if fx:
+                    fresh.append((f, fx))
             if fx:
                 facts.append(fx)
                 shas[f["path"]] = f.get("sha256")
+        self._store_facts(project, fresh)
         nodes, edges = GraphBuilder(facts, shas).build()
         build_id = uuid.uuid4().hex[:12]
         now = self.clock()

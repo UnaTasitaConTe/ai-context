@@ -9,6 +9,9 @@ Para añadir un lenguaje: crear un módulo con `EXTENSIONS` y una función
 """
 from __future__ import annotations
 
+import functools
+import hashlib
+from pathlib import Path
 from typing import Callable
 
 from . import csharp, graphql, typescript
@@ -28,7 +31,17 @@ _REGISTRY: tuple[tuple[tuple[str, ...], Extractor], ...] = (
 _BY_EXTENSION: dict[str, Extractor] = {ext: fn for exts, fn in _REGISTRY for ext in exts}
 
 __all__ = ["CS_HANDLER_IFACES", "FileFacts", "TypeDecl", "extract", "extract_csharp", "extract_graphql",
-           "extract_typescript", "generic_args", "simple_name", "split_top_level", "strip_noise"]
+           "extract_typescript", "extractor_version", "generic_args", "simple_name", "split_top_level",
+           "strip_noise"]
+
+
+@functools.cache
+def extractor_version() -> str:
+    """Huella del código de los extractores: si cambia, los hechos en caché dejan de valer."""
+    digest = hashlib.sha256()
+    for source in sorted(Path(__file__).parent.glob("*.py")):
+        digest.update(source.read_bytes())
+    return digest.hexdigest()[:12]
 
 
 def extract(path: str, text: str, is_test: bool = False) -> FileFacts | None:

@@ -61,8 +61,9 @@ def graph():
     with _LOCK:
         if _GRAPH is None:
             from graph_engine import GraphEngine
-            from ..graph_source import ValkeyGraphProjection, ValkeyGraphSource
-            _GRAPH = GraphEngine(source=ValkeyGraphSource(), projection=ValkeyGraphProjection())
+            from ..graph_source import ValkeyFactsCache, ValkeyGraphProjection, ValkeyGraphSource
+            _GRAPH = GraphEngine(source=ValkeyGraphSource(), projection=ValkeyGraphProjection(),
+                                 facts_cache=ValkeyFactsCache())
     return _GRAPH
 
 

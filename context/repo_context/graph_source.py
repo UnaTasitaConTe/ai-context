@@ -5,16 +5,22 @@
 - `ValkeyGraphProjection`: aristas entrantes por nodo bajo `repoctx:graph:v1:<proyecto>:<build>:in:<nodo>`,
   con el puntero `repoctx:graph:v1:<proyecto>:current`. Requiere el patrón `~repoctx:graph:v1:*` en
   la ACL de `repoctx`; usa solo comandos ya permitidos (SADD, SMEMBERS, SET, GET, SCAN, DEL).
+- `ValkeyFactsCache`: hechos de extracción por archivo bajo `repoctx:graph:v1:_facts:<proyecto>:...`
+  (mismo patrón de ACL; usa MGET, SET con EX, SCAN y DEL, ya permitidos).
 """
 from __future__ import annotations
 
+import hashlib
 import json
+
+from graph_engine.extract import FileFacts
 
 from .index_reader import ValkeyIndexReader
 
 GRAPH_PREFIX = "repoctx:graph:v1"
 _GRAPH_EXTS = (".cs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".graphql", ".gql")
 _BATCH = 500
+_FACTS_TTL_S = 7 * 86_400
 
 
 class ValkeyGraphSource(ValkeyIndexReader):
@@ -99,3 +105,62 @@ class ValkeyGraphProjection(ValkeyIndexReader):
         for n in node_ids:
             pipe.smembers(self._key(project, build_id, "in", n))
         return {n: list(m) for n, m in zip(node_ids, pipe.execute())}
+
+
+class ValkeyFactsCache(ValkeyIndexReader):
+    """Hechos de extracción por archivo, en `repoctx:graph:v1:_facts:<proyecto>:<versión>:<hash de ruta>`.
+
+    `_facts` no puede ser un id de proyecto (los ids son slugs), así que `publish`/`drop` de la
+    proyección nunca lo tocan. Cada entrada vale mientras coincidan `sha256` e `is_test`; la
+    versión del extractor va en la clave y las entradas viejas caducan solas (TTL).
+    """
+
+    @staticmethod
+    def _prefix(project: str) -> str:
+        return ":".join((GRAPH_PREFIX, "_facts", project))
+
+    def _key(self, project: str, version: str, path: str) -> str:
+        return ":".join((self._prefix(project), version, hashlib.sha1(path.encode("utf-8")).hexdigest()[:20]))
+
+    def get_many(self, project: str, version: str, files: list[dict]) -> dict[str, FileFacts]:
+        client = self._redis()
+        wanted = [f for f in files if f.get("sha256")]
+        out: dict[str, FileFacts] = {}
+        for i in range(0, len(wanted), _BATCH):
+            batch = wanted[i:i + _BATCH]
+            raws = client.mget([self._key(project, version, f["path"]) for f in batch])
+            for f, raw in zip(batch, raws):
+                facts = self._decode(raw, f)
+                if facts is not None:
+                    out[f["path"]] = facts
+        return out
+
+    @staticmethod
+    def _decode(raw, file: dict) -> FileFacts | None:
+        if not raw:
+            return None
+        try:
+            entry = json.loads(raw)
+            if entry["sha"] != file["sha256"] or entry["test"] != bool(file.get("is_test")):
+                return None
+            return FileFacts.from_dict(entry["facts"])
+        except (ValueError, KeyError, TypeError):
+            return None                                   # entrada corrupta o de otro formato: se vuelve a extraer
+
+    def put_many(self, project: str, version: str, entries: list[tuple[dict, FileFacts]]) -> None:
+        client = self._redis()
+        for i in range(0, len(entries), _BATCH):
+            pipe = client.pipeline(transaction=False)
+            for f, facts in entries[i:i + _BATCH]:
+                if not f.get("sha256"):
+                    continue
+                value = json.dumps({"sha": f["sha256"], "test": bool(f.get("is_test")), "facts": facts.to_dict()},
+                                   ensure_ascii=False, separators=(",", ":"))
+                pipe.set(self._key(project, version, f["path"]), value, ex=_FACTS_TTL_S)
+            pipe.execute()
+
+    def drop(self, project: str) -> None:
+        client = self._redis()
+        keys = list(client.scan_iter(match=self._prefix(project) + ":*", count=1000))
+        for i in range(0, len(keys), _BATCH):
+            client.delete(*keys[i:i + _BATCH])

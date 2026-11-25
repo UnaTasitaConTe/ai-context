@@ -1,12 +1,13 @@
 """Graph Engine (Fase 6): extractores, construcción, consultas y proyección; sin Valkey real."""
 import fnmatch
+import json
 from pathlib import Path
 
 import pytest
 
 from graph_engine import GraphEngine, GraphError
 from graph_engine.build import GraphBuilder, type_id
-from graph_engine.extract import extract, extract_csharp, extract_graphql, extract_typescript
+from graph_engine.extract import FileFacts, extract, extract_csharp, extract_graphql, extract_typescript
 from repo_context import graph_source, mcp_server
 from repo_context.server import common, engines
 from shared import config as shared_config
@@ -355,11 +356,14 @@ class FakeRedis:
     def smembers(self, key):
         return set(self.sets.get(key, set()))
 
-    def set(self, key, value):
+    def set(self, key, value, ex=None):
         self.kv[key] = value
 
     def get(self, key):
         return self.kv.get(key)
+
+    def mget(self, keys):
+        return [self.kv.get(k) for k in keys]
 
     def scan_iter(self, match, count=None):
         return [k for k in list(self.sets) + list(self.kv) if fnmatch.fnmatchcase(k, match)]
@@ -375,10 +379,10 @@ class FakePipe:
         self.r, self.ops = r, []
 
     def __getattr__(self, name):
-        return lambda *a: self.ops.append((name, a))
+        return lambda *a, **kw: self.ops.append((name, a, kw))
 
     def execute(self):
-        return [getattr(self.r, n)(*a) for n, a in self.ops]
+        return [getattr(self.r, n)(*a, **kw) for n, a, kw in self.ops]
 
 
 def test_proyeccion_publica_lee_y_borra_builds_viejos():
@@ -395,6 +399,106 @@ def test_proyeccion_publica_lee_y_borra_builds_viejos():
     proj.drop("p1")
     assert set(proj._client.sets) == {"repoctx:graph:v1:p2:c1:in:type:w"}
     assert proj._client.kv == {"repoctx:graph:v1:p2:current": "c1"}
+
+
+# --------------------------------------------------------------------------- #
+# Caché de hechos de extracción
+# --------------------------------------------------------------------------- #
+TS_SAMPLE = ("import { Api, type Otro as O } from './api';\n"
+             "export class Servicio extends Base implements IServicio { constructor(private api: Api) {} }\n"
+             "const q = gql`query Afiliados { afiliados { id } }`;\n")
+GQL_SAMPLE = "type Query {\n  afiliados(first: Int): [Afiliado]\n}\ntype Afiliado implements Nodo { id: ID }\nunion R = A | B\n"
+
+
+@pytest.mark.parametrize("path,text", [
+    ("src/App/CrearAfiliadoCommandHandler.cs", HANDLER), ("src/Domain/Afiliado.cs", DOMAIN),
+    ("web/servicio.ts", TS_SAMPLE), ("api/schema.graphql", GQL_SAMPLE)])
+def test_hechos_sobreviven_a_json(path, text):
+    facts = extract(path, text)
+    assert FileFacts.from_dict(json.loads(json.dumps(facts.to_dict()))) == facts
+
+
+class ShaSource(FakeSource):
+    def __init__(self):
+        super().__init__()
+        self.shas = {}
+
+    def files(self, project):
+        return [{**f, "sha256": self.shas.get(f["path"], "s" * 64)} for f in super().files(project)]
+
+
+@pytest.fixture
+def cached_engine(tmp_path, monkeypatch):
+    path = tmp_path / "context.db"
+    db.init(path)
+    calls = []
+
+    def counting_extract(p, text, is_test=False):
+        calls.append(p)
+        return extract(p, text, is_test)
+
+    monkeypatch.setattr("graph_engine.engine.extract", counting_extract)
+    cache = graph_source.ValkeyFactsCache(client=FakeRedis())
+    eng = GraphEngine(path, ShaSource(), FakeProjection(), facts_cache=cache)
+    eng.extract_calls = calls
+    return eng
+
+
+def test_reconstruccion_reutiliza_hechos_de_archivos_sin_cambios(cached_engine):
+    eng = cached_engine
+    b1 = eng.build("p1")
+    assert len(eng.extract_calls) == len(FILES)
+    eng.extract_calls.clear()
+    b2 = eng.build("p1")
+    assert eng.extract_calls == []
+    assert (b2["files"], b2["nodes"], b2["edges"]) == (b1["files"], b1["nodes"], b1["edges"])
+    eng.source.shas["src/Domain/Afiliado.cs"] = "n" * 64                  # cambia un solo archivo
+    eng.build("p1")
+    assert eng.extract_calls == ["src/Domain/Afiliado.cs"]
+
+
+def test_grafo_con_cache_es_igual_al_grafo_sin_cache(cached_engine, tmp_path):
+    cached_engine.build("p1")
+    from_cache = cached_engine.build("p1")
+    plain_path = tmp_path / "plain.db"
+    db.init(plain_path)
+    plain = GraphEngine(plain_path, FakeSource(), FakeProjection()).build("p1")
+    assert (from_cache["files"], from_cache["nodes"], from_cache["edges"]) == \
+        (plain["files"], plain["nodes"], plain["edges"])
+
+
+def test_cache_ignora_entradas_de_otro_sha_test_o_corruptas(cached_engine):
+    eng = cached_engine
+    eng.build("p1")
+    client = eng.facts_cache._client
+    victim = next(iter(client.kv))
+    client.kv[victim] = "no es json"
+    eng.extract_calls.clear()
+    eng.build("p1")
+    assert len(eng.extract_calls) == 1
+
+
+def test_build_funciona_si_la_cache_falla(cached_engine, monkeypatch):
+    def boom(*a, **k):
+        raise ConnectionError("valkey caido")
+
+    monkeypatch.setattr(cached_engine.facts_cache, "get_many", boom)
+    monkeypatch.setattr(cached_engine.facts_cache, "put_many", boom)
+    assert cached_engine.build("p1")["nodes"] > 0
+
+
+def test_cache_no_choca_con_la_proyeccion_y_se_borra_aparte(cached_engine):
+    eng, client = cached_engine, cached_engine.facts_cache._client
+    eng.build("p1")
+    proj = graph_source.ValkeyGraphProjection(client=client)
+    proj.publish("p1", "b1", {"type:x": ["m"]})
+    proj.publish("p1", "b2", {"type:y": ["m"]})             # barre los builds viejos de la proyección
+    facts_keys = {k for k in client.kv if ":_facts:" in k}
+    assert len(facts_keys) == len(FILES)
+    proj.drop("p1")
+    assert {k for k in client.kv if ":_facts:" in k} == facts_keys
+    eng.facts_cache.drop("p1")
+    assert not {k for k in client.kv if ":_facts:" in k}
 
 
 def test_estado_en_una_llamada(engine, tmp_path, monkeypatch):
